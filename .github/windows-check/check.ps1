@@ -79,8 +79,9 @@ try {
   Shot '4-profile'
   App profiles | Out-Null
   App mode vpn | Out-Null
-  App connect | Out-Null
-  Start-Sleep 25
+  # not waited for: it answers once a ping through the servers works, and these answer no pings
+  $connect = Start-Process "$dir\HiddifyCore.exe" "app --app-dir `"$data`" connect" -PassThru -WindowStyle Hidden
+  Start-Sleep 30
   App status | Out-Null
   App proxies | Out-Null
   App proxy '🇸🇬 Сингапур' | Out-Null
