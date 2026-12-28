@@ -151,7 +151,7 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
         synchronized(lock) {
             if (!active) return
             // the kill switch can change while connected: the Stop button follows it
-            val next = Shown(profile.ifBlank { "Hiddify" }, text, header, KillSwitch.holdToStop)
+            val next = Shown(profile.ifBlank { "DgadenVPN" }, text, header, KillSwitch.holdToStop)
             if (!foreground && next == shown) return
             shown = next
             val built = notificationBuilder

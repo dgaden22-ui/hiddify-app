@@ -170,16 +170,16 @@ void _paintLook(_Ctx x) {
       x.logo();
     case EclipseLook.starting:
       x.disc();
-      _barsWave(x);
+      _logoWave(x);
     case EclipseLook.waiting:
       x.disc();
       _radar(x);
-      _barsWave(x);
+      _logoWave(x);
     case EclipseLook.connected:
       _connected(x);
     case EclipseLook.stopping:
       x.disc();
-      _barsWave(x, backwards: true);
+      _logoWave(x, backwards: true);
     case EclipseLook.error:
       _error(x);
   }
@@ -188,21 +188,18 @@ void _paintLook(_Ctx x) {
 // ---------------------------------------------------------------------------------------------
 // The looks
 
-/// The bars brighten one after another, left to right; [backwards], as while disconnecting, from the
-/// i back to the short bar, the starting wave played in reverse.
-void _barsWave(_Ctx x, {bool backwards = false}) {
+/// The shield brightens, then the D in it; [backwards], as while disconnecting, the D goes first.
+void _logoWave(_Ctx x, {bool backwards = false}) {
   if (!x.p.drawLogo) return;
   final color = _alpha(x.col, x.p.logoOpacity);
-  double rank(int part) => backwards ? _HiLogo.rank.last - _HiLogo.rank[part] : _HiLogo.rank[part];
-  final shade = [for (var i = 0; i < 4; i++) _alpha(color, .4 + .6 * _bump((x.f.time - rank(i) * .3) % 1.6))];
+  double rank(int part) => backwards ? _Logo.rank.last - _Logo.rank[part] : _Logo.rank[part];
+  final shade = [
+    for (var i = 0; i < _Logo.parts.length; i++) _alpha(color, .4 + .6 * _bump((x.f.time - rank(i) * .3) % 1.6)),
+  ];
   x.logoSpace((c) {
-    // the H stays one piece: its crossbar fades from the short bar's shade into the tall bar's
-    c.drawPath(
-      _HiLogo.h,
-      Paint()..shader = ui.Gradient.linear(const Offset(16.84, 0), const Offset(23.58, 0), [shade[0], shade[1]]),
-    );
-    c.drawPath(_HiLogo.stem, Paint()..color = shade[2]);
-    c.drawPath(_HiLogo.dot, Paint()..color = shade[3]);
+    for (final (i, part) in _Logo.parts.indexed) {
+      c.drawPath(part, Paint()..color = shade[i]);
+    }
   });
 }
 
@@ -229,7 +226,12 @@ void _radar(_Ctx x) {
     );
   }
   // the logo keeps the button's white under it, so a faded bar doesn't show the radar through it
-  if (x.p.drawLogo) x.logoSpace((c) => c.drawPath(_HiLogo.all, Paint()..color = Colors.white));
+  if (!x.p.drawLogo) return;
+  x.logoSpace((c) {
+    for (final part in _Logo.parts) {
+      c.drawPath(part, Paint()..color = Colors.white);
+    }
+  });
 }
 
 /// The signal steps down to weak, then keeps searching, and the error badge breathes, sending out a
@@ -237,17 +239,16 @@ void _radar(_Ctx x) {
 void _error(_Ctx x) {
   final s = x.f.since;
   x.disc();
-  const weak = [.72, .52, .34];
+  const weak = [.6, .34];
   final settled = _easeOut((s - .7) / .6);
   x.logo(
     ghost: _alpha(x.col, .16),
     dx: _shake(s),
     parts: _each((i) {
-      final bar = _HiLogo.bar[i];
-      final drop = _easeOut((s - (2 - bar) * .1) / .55);
-      final waver = .06 * math.sin(x.f.time * 2.3 + bar * 1.7) * settled;
-      final fade = bar == 2 ? 1 - .4 * _osc(x.f.time, 2.2) * settled : 1.0;
-      return _Part(fill: _lerp(1, weak[bar], drop) + waver, opacity: fade);
+      final drop = _easeOut((s - (1 - i) * .1) / .55);
+      final waver = .06 * math.sin(x.f.time * 2.3 + i * 1.7) * settled;
+      final fade = i == 1 ? 1 - .4 * _osc(x.f.time, 2.2) * settled : 1.0;
+      return _Part(fill: _lerp(1, weak[i], drop) + waver, opacity: fade);
     }),
   );
   final badge = EclipseButtonPainter.errorBadgeRect(x.center, x.r);
@@ -286,21 +287,12 @@ void _connected(_Ctx x) {
   // the thin bright edge where the light meets the button
   x.ring(x.r - .5, _alpha(Color.lerp(downColor, upColor, up / (down + up + 1e-6))!, .55 * math.max(down, up)), 1.6);
 
-  // the bars settle with a spring, then breathe in a slow wave, a little taller with more traffic,
-  // and the dot floats; a button that stands still keeps them at rest
+  // the logo settles with a spring, then breathes slowly, a little larger with more traffic; a button
+  // that stands still keeps it at rest
   final alive = _easeInOut((s - 1.2) / 1.2);
   final motion = x.p.simple ? 0.0 : alive;
-  final h = [for (var b = 0; b < 3; b++) .75 + .25 * _spring(s * 1.1 - b * .12)];
-  double breathe(int bar) => 1 - motion * (.035 * _osc(x.f.time, 3.2, -bar * .12) - .03 * t.total);
-  final stem = h[2] * breathe(2);
-  x.logo(
-    parts: [
-      _Part(scaleY: h[0] * breathe(0)),
-      _Part(scaleY: h[1] * breathe(1)),
-      _Part(scaleY: stem),
-      _Part(dy: (1 - stem) * 35.2 - 1.2 * motion * _osc(x.f.time, 2.6)),
-    ],
-  );
+  final settle = .75 + .25 * _spring(s * 1.1);
+  x.logo(scale: settle * (1 - motion * (.035 * _osc(x.f.time, 3.2) - .03 * t.total)));
   x.star(x.toPx(const Offset(67, -2)), 6 * _bump((s - .5) / .9));
   if (alive <= 0 || !x.p.drawLogo) return;
   x.logoSpace((c) {
@@ -361,7 +353,10 @@ class _Light {
     required int raySeed,
     required this.seed,
   }) : _angle = Float64List.fromList([for (var i = 0; i < rays; i++) 2 * math.pi * _hash(i, raySeed)]),
-       _turn = Float64List.fromList([for (var i = 0; i < rays; i++) if (_hash(i, raySeed + 1) > .5) 1 else -1]),
+       _turn = Float64List.fromList([
+         for (var i = 0; i < rays; i++)
+           if (_hash(i, raySeed + 1) > .5) 1 else -1,
+       ]),
        _length = Float64List.fromList([for (var i = 0; i < rays; i++) .45 + .55 * _hash(i, raySeed + 2)]),
        _flarePhase = Float64List.fromList([for (var k = 0; k < _flares; k++) _hash(k, seed)]),
        _sparkSpeed = Float64List.fromList([for (var i = 0; i < _sparks; i++) .18 + .1 * _hash(i, seed + 4)]),
@@ -958,10 +953,15 @@ class _Ctx {
   /// The white button with its soft shadow and bevel.
   void disc() => _Body(center, r, p.dark).paint(c);
 
-  void logo({List<_Part>? parts, Color? ghost, double dx = 0}) {
+  void logo({List<_Part>? parts, Color? ghost, double dx = 0, double scale = 1}) {
     if (!p.drawLogo) return;
     c.save();
     c.translate(dx * k, 0);
+    if (scale != 1) {
+      c.translate(logoRect.center.dx, logoRect.center.dy);
+      c.scale(scale);
+      c.translate(-logoRect.center.dx, -logoRect.center.dy);
+    }
     _paintLogo(c, logoRect, color: _alpha(col, p.logoOpacity), parts: parts, ghost: ghost);
     c.restore();
   }
@@ -1024,8 +1024,8 @@ class _Ctx {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The Hi logo, from assets/images/logo.svg, in its 64 × 64 units, in four parts: the short bar with
-// the crossbar, the tall bar, the stem and the dot
+// The DgadenVPN logo, from assets/images/logo.svg, in its 64 × 64 units, in two parts: the shield and
+// the D inside it
 
 Path _svgPath(String d) {
   final path = Path();
@@ -1068,87 +1068,55 @@ Path _svgPath(String d) {
   return path;
 }
 
-abstract final class _HiLogo {
-  static final dot = _svgPath(
-    'M47.1582 14.4283C47.1582 13.8368 47.4684 13.2886 47.9757 12.9842L61.4494 4.89891C62.5721 4.22529 64.0003 '
-    '5.03389 64.0003 6.34306V20.2103C64.0003 21.1405 63.2461 21.8945 62.3161 21.8945H48.8424C47.9124 21.8945 '
-    '47.1582 21.1405 47.1582 20.2103V14.4283Z',
-  );
-
-  static final h = _svgPath(
-    'M24.3966 26.4593C23.8893 26.7637 23.5789 27.3118 23.5789 27.9034V43.7921L23.5789 45.4751L23.5789 45.4763L23.5789 '
-    '48.0001C23.5789 48.9301 22.8249 49.6001 21.8947 49.6001H18.5263C17.5962 49.6001 16.8421 48.9301 16.8421 48.0001V '
-    '45.4751V34.976C16.8421 33.6669 15.4139 32.8583 14.2913 33.5319L0.817607 41.6171C0.310362 41.9216 0 42.4696 0 '
-    '43.0615V60.6342C0 61.5642 0.754048 62.3184 1.68421 62.3184H15.1579C16.0881 62.3184 16.8421 61.5642 16.8421 '
-    '60.6342V58.9488V56.8314C16.8421 55.9011 17.5962 55.3376 18.5263 55.3376H21.8947C22.8249 55.3376 23.5789 55.9011 '
-    '23.5789 56.8314V58.9488L23.5789 60.6342C23.5789 61.5642 24.333 62.3184 25.2632 62.3184H38.7368C39.6669 62.3184 '
-    '40.4211 61.5642 40.4211 60.6342V45.4763V43.7921V19.8182C40.4211 18.509 38.9928 17.7004 37.8701 18.374L24.3966 '
-    '26.4593Z',
+abstract final class _Logo {
+  static final shield = _svgPath(
+    'M32 2.5C26 7.5 17.5 10.5 7.5 10.5V30C7.5 45.5 17.5 55.5 32 61.5C46.5 55.5 56.5 45.5 56.5 30V10.5C46.5 10.5 38 7.5 '
+    '32 2.5ZM32 9C27 12.8 20 15.2 12.8 15.6V30C12.8 42.3 20.6 50.4 32 55.6C43.4 50.4 51.2 42.3 51.2 30V15.6C44 15.2 37 '
+    '12.8 32 9Z',
   )..fillType = PathFillType.evenOdd;
 
-  static final stem = _svgPath(
-    'M47.1592 28.7999V60.7999C47.1592 61.6836 47.9132 62.3999 48.8434 62.3999H62.3171C63.2472 62.3999 64.0013 61.6836 '
-    '64.0013 60.7999V28.7999C64.0013 27.9162 63.2472 27.1999 62.3171 27.1999H48.8434C47.9132 27.1999 47.1592 27.9162 '
-    '47.1592 28.7999Z',
+  /// The bowl and the slash as one shape, so a faded D has no darker patch where they overlap.
+  static final d = Path.combine(
+    PathOperation.union,
+    _svgPath(
+      'M19.2 20H36C44.2 20 48.4 26.2 48.4 33.6C48.4 41.4 43.4 47.6 35.6 47.6H22.6L25 40.8H34.8C38.3 40.8 40.6 37.8 40.6 '
+      '33.6C40.6 29.6 38.3 26.8 34.8 26.8H22.4Z',
+    ),
+    _svgPath('M28.2 29.4H35.4L29.4 47.6H22.2Z'),
   );
 
-  static final all = Path.combine(PathOperation.union, Path.combine(PathOperation.union, h, stem), dot);
+  static final parts = [shield, d];
+  static const tops = [2.5, 20.0];
+  static const bottoms = [61.5, 47.6];
 
-  static Path pathOf(int part) => part < 2 ? h : (part == 2 ? stem : dot);
-
-  static Rect clipOf(int part) => switch (part) {
-    0 => const Rect.fromLTRB(-2, -2, 23.58, 66),
-    1 => const Rect.fromLTRB(23.58, -2, 42, 66),
-    _ => const Rect.fromLTRB(-2, -2, 66, 66),
-  };
-
-  static const tops = [32.9, 18.2, 27.2, 4.2];
-  static const bottoms = [62.32, 62.32, 62.4, 21.9];
-  static const centersX = [8.4, 32.0, 55.6, 55.6];
-
-  /// The signal bar each part belongs to: the stem and the dot are the third.
-  static const bar = [0, 1, 2, 2];
-
-  /// The order the parts light up in: the dot just after the stem.
-  static const rank = [0.0, 1.0, 2.0, 2.6];
+  /// The order the parts light up in.
+  static const rank = [0.0, 1.3];
 }
 
 /// How one part of the logo looks.
 class _Part {
-  const _Part({this.fill = 1, this.opacity = 1, this.dy = 0, this.scaleY = 1});
+  const _Part({this.fill = 1, this.opacity = 1});
 
   /// How much of the part is coloured, from the bottom up.
   final double fill;
   final double opacity;
-  final double dy;
-  final double scaleY;
 }
 
-List<_Part> _each(_Part Function(int part) style) => [for (var i = 0; i < 4; i++) style(i)];
+List<_Part> _each(_Part Function(int part) style) => [for (var i = 0; i < _Logo.parts.length; i++) style(i)];
 
 void _paintLogo(Canvas c, Rect r, {required Color color, List<_Part>? parts, Color? ghost}) {
   c.save();
   c.translate(r.left, r.top);
   c.scale(r.width / 64);
-  for (var i = 0; i < 4; i++) {
+  for (final (i, path) in _Logo.parts.indexed) {
     final s = parts?[i] ?? const _Part();
-    final top = _HiLogo.tops[i];
-    final bottom = _HiLogo.bottoms[i];
-    c.save();
-    c.translate(0, s.dy);
-    if (s.scaleY != 1) {
-      c.translate(_HiLogo.centersX[i], bottom);
-      c.scale(1, s.scaleY);
-      c.translate(-_HiLogo.centersX[i], -bottom);
-    }
-    // not antialiased, so the two halves of the H meet without a seam
-    c.clipRect(_HiLogo.clipOf(i), doAntiAlias: false);
-    final path = _HiLogo.pathOf(i);
+    final top = _Logo.tops[i];
+    final bottom = _Logo.bottoms[i];
     if (ghost != null) c.drawPath(path, Paint()..color = ghost);
-    if (s.fill > 0 && s.opacity > 0) {
-      if (s.fill < 1) c.clipRect(Rect.fromLTRB(-2, bottom - s.fill * (bottom - top), 66, 66));
-      c.drawPath(path, Paint()..color = _alpha(color, s.opacity));
-    }
+    if (s.fill <= 0 || s.opacity <= 0) continue;
+    c.save();
+    if (s.fill < 1) c.clipRect(Rect.fromLTRB(-2, bottom - s.fill * (bottom - top), 66, 66));
+    c.drawPath(path, Paint()..color = _alpha(color, s.opacity));
     c.restore();
   }
   c.restore();

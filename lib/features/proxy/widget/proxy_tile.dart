@@ -516,8 +516,10 @@ class _Logo extends StatelessWidget {
   final List<Color> colors;
 
   /// The first [bars] columns in [color], the rest faint.
-  factory _Logo.lit(Color color, {required int bars}) =>
-      _Logo([for (var b = 0; b < 3; b++) if (b < bars) color else color.withValues(alpha: .25)]);
+  factory _Logo.lit(Color color, {required int bars}) => _Logo([
+    for (var b = 0; b < 3; b++)
+      if (b < bars) color else color.withValues(alpha: .25),
+  ]);
 
   /// Waiting: the columns light up in turn, then dim in turn. Their size never changes. A slow
   /// loop: a page of rows waiting for their first ping should read as calm, not busy.
@@ -536,8 +538,8 @@ class _Logo extends StatelessWidget {
 
   static const size = 13.0;
 
-  // where the logo's columns split, as parts of its width (assets/images/logo.svg, 64 wide)
-  static const _cuts = [0.0, 17.6 / 64, 45.6 / 64, 1.0];
+  // where the logo splits into three columns, as parts of its width (the shield in assets/images/logo.svg)
+  static const _cuts = [0.0, 23.8 / 64, 40.2 / 64, 1.0];
 
   @override
   Widget build(BuildContext context) => SizedBox.square(

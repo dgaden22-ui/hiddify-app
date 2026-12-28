@@ -218,7 +218,7 @@
         "share": "Compartir",
         "edit": "Editar",
         "shareTitle": "Compartir proxy",
-        "configHint": "Solo este proxy y los proxies por los que se conecta. Hiddify lo importa como cualquier configuración.",
+        "configHint": "Solo este proxy y los proxies por los que se conecta. DgadenVPN lo importa como cualquier configuración.",
         "editTitle": "Editar como perfil nuevo",
         "editMsg": "“${name}” se copia en un perfil nuevo que puedes editar. El original no cambia, porque una suscripción reemplaza sus proxies en cada actualización.",
         "editConfirm": "Copiar y editar",
@@ -238,7 +238,7 @@
         "received": "Recibido desde tu teléfono",
         "from": "Desde $address",
         "page": {
-          "title": "Enviar a Hiddify en tu televisor",
+          "title": "Enviar a DgadenVPN en tu televisor",
           "intro": "Añade una suscripción al televisor en cuatro pasos, sin escribirla con el mando.",
           "steps": {
             "network": {
@@ -282,7 +282,7 @@
         "failed": "No se pudo capturar la pantalla",
         "permission": {
           "title": "Permitir grabación de pantalla",
-          "message": "Activa Hiddify en Ajustes del Sistema.",
+          "message": "Activa DgadenVPN en Ajustes del Sistema.",
           "openSettings": "Abrir Ajustes"
         }
       },
@@ -303,7 +303,7 @@
       "updateSubscriptions": "Actualizar suscripciones",
       "share": {
         "title": "Compartir perfil",
-        "scanHint": "Escanéalo con Hiddify en otro dispositivo para añadir este perfil",
+        "scanHint": "Escanéalo con DgadenVPN en otro dispositivo para añadir este perfil",
         "link": "Enlace de suscripción",
         "config": "Configuración",
         "configHint": "El JSON completo con el que funciona este perfil, con tus ajustes incluidos",
@@ -462,7 +462,7 @@
         "enableAnalyticsMsg": "Envía análisis e informes de fallos desde tu dispositivo para ayudar a mejorar la aplicación",
         "dynamicNotification": "Mostrar velocidad en la notificación",
         "externalControl": "Control desde otras apps",
-        "externalControlMsg": "Los accesos directos, Tasker y otras apps pueden conectar y desconectar la VPN. Si se desactiva, solo abren Hiddify.",
+        "externalControlMsg": "Los accesos directos, Tasker y otras apps pueden conectar y desconectar la VPN. Si se desactiva, solo abren DgadenVPN.",
         "hapticFeedback": "Respuesta háptica",
         "alwaysOnVpn": "VPN siempre activa",
         "actionAtClosing": "Al cerrar la ventana",
@@ -979,7 +979,7 @@
       "updateNow": "Actualizar ahora",
       "downloading": "Descargando…",
       "installing": "Iniciando el instalador…",
-      "allowInstall": "Permite que Hiddify instale aplicaciones en los ajustes que se abrieron y vuelve a intentarlo.",
+      "allowInstall": "Permite que DgadenVPN instale aplicaciones en los ajustes que se abrieron y vuelve a intentarlo.",
       "ready": "La actualización se descargó y está lista para instalarse.",
       "install": "Instalar",
       "failed": "No se pudo instalar la actualización.",
@@ -1028,7 +1028,7 @@
         "someApps": "Navegadores y la mayoría de las apps",
         "switched": "Se cambió al modo de proxy del sistema. Puedes cambiarlo en Ajustes.",
         "waitingTitle": "Esperando el permiso de administrador",
-        "waitingMsg": "Hiddify está esperando que permitas el modo VPN.",
+        "waitingMsg": "DgadenVPN está esperando que permitas el modo VPN.",
         "waitingWhere": "En la ventana que se abrió:",
         "waitingWindows": "Haz clic en «Sí».",
         "waitingMac": "Escribe la contraseña de tu Mac y confirma.",
@@ -1045,22 +1045,22 @@
         "helpProsTitle": "Ventajas",
         "helpConsTitle": "Ten en cuenta",
         "helpVpn": {
-          "what": "Hiddify añade una red virtual a tu ordenador y el tráfico de internet de cada app pasa por ella por sí solo: navegadores, Telegram, juegos, actualizaciones y el resto. No hay que configurar nada en cada app.",
+          "what": "DgadenVPN añade una red virtual a tu ordenador y el tráfico de internet de cada app pasa por ella por sí solo: navegadores, Telegram, juegos, actualizaciones y el resto. No hay que configurar nada en cada app.",
           "pros": [
-            "Todas las apps pasan por Hiddify, sin ajustes en cada una.",
+            "Todas las apps pasan por DgadenVPN, sin ajustes en cada una.",
             "También funcionan las apps que ignoran el proxy, como Telegram y los juegos.",
-            "Las búsquedas de nombres (DNS) también pasan por Hiddify, así que se abren los sitios bloqueados de ese modo."
+            "Las búsquedas de nombres (DNS) también pasan por DgadenVPN, así que se abren los sitios bloqueados de ese modo."
           ],
           "cons": [
-            "La primera vez, tu ordenador pide permiso de administrador para instalar el servicio en segundo plano de Hiddify. Después se conecta sin preguntar.",
+            "La primera vez, tu ordenador pide permiso de administrador para instalar el servicio en segundo plano de DgadenVPN. Después se conecta sin preguntar.",
             "Desactiva otras apps de VPN mientras lo uses: dos a la vez se estorban."
           ]
         },
         "helpSystemProxy": {
-          "what": "Hiddify cambia el ajuste de proxy de tu ordenador. Las apps que respetan ese ajuste, como los navegadores web, envían su tráfico por Hiddify; el resto se conecta directamente, como si Hiddify estuviera desactivado.",
+          "what": "DgadenVPN cambia el ajuste de proxy de tu ordenador. Las apps que respetan ese ajuste, como los navegadores web, envían su tráfico por DgadenVPN; el resto se conecta directamente, como si DgadenVPN estuviera desactivado.",
           "pros": [
             "No requiere permiso de administrador.",
-            "Se activa y desactiva rápido, y Hiddify restaura el ajuste al desconectarte.",
+            "Se activa y desactiva rápido, y DgadenVPN restaura el ajuste al desconectarte.",
             "Funciona junto con otras herramientas de red de tu ordenador."
           ],
           "cons": [
@@ -1161,20 +1161,20 @@
       "scrubSecrets": "Quitando IP, dominios y claves",
       "encryptingLogs": "Cifrando los registros",
       "notEncrypted": "Los registros no están cifrados",
-      "title": "Hiddify se cerró por un fallo la última vez",
+      "title": "DgadenVPN se cerró por un fallo la última vez",
       "msg": "Envía un informe para que lo arreglemos. Los registros van incluidos.",
-      "closedByDeviceTitle": "Tu dispositivo cerró Hiddify",
-      "closedByDeviceMsg": "La VPN se detuvo, pero no fue un fallo de la aplicación. Para que siga activa, desactiva el ahorro de batería para Hiddify y permite el inicio automático si tu teléfono tiene ese ajuste.",
+      "closedByDeviceTitle": "Tu dispositivo cerró DgadenVPN",
+      "closedByDeviceMsg": "La VPN se detuvo, pero no fue un fallo de la aplicación. Para que siga activa, desactiva el ahorro de batería para DgadenVPN y permite el inicio automático si tu teléfono tiene ese ajuste.",
       "sendHiddify": "Enviar a Hiddify",
       "sendHiddifyMsg": "La app sube el informe por sí sola",
       "sent": "Informe enviado. ¡Gracias!",
       "sendFailed": "No se pudo enviar el informe. Prueba con el correo o Telegram.",
-      "subject": "Informe de fallo de Hiddify",
+      "subject": "Informe de fallo de DgadenVPN",
       "problemTitle": "Informar de un problema",
       "problemMsg": "Cuéntanos qué falló. Los registros van incluidos.",
       "description": "¿Qué pasó? (opcional)",
       "descriptionHint": "Qué hiciste, qué esperabas y qué viste en su lugar",
-      "problemSubject": "Informe de problema de Hiddify",
+      "problemSubject": "Informe de problema de DgadenVPN",
       "back": "Atrás",
       "chooseHow": "¿Cómo quieres enviarlo?",
       "steps": {
@@ -1209,7 +1209,7 @@
         "step1Msg": "Después se desactivan solos",
         "step2": "Conecta de nuevo y haz que ocurra el problema",
         "step2Msg": "Haz exactamente lo que hiciste cuando falló",
-        "step2Connected": "Hiddify se reconecta solo para empezar a registrar. Ahora repite lo que falló antes.",
+        "step2Connected": "DgadenVPN se reconecta solo para empezar a registrar. Ahora repite lo que falló antes.",
         "step3": "Vuelve aquí y envía tu informe",
         "step3Msg": "Abre de nuevo «Informar de un problema» y describe lo que viste",
         "privacy": "Las IP, dominios y claves se quitan antes de que nada salga de tu dispositivo. Los registros vuelven a la normalidad tras $minutes minutos.",
@@ -1285,7 +1285,7 @@
         "Abre los ajustes de proxy de la app",
         "Elige SOCKS5 o HTTP",
         "Introduce los valores de abajo · toca para copiar",
-        "Mantén Hiddify conectado"
+        "Mantén DgadenVPN conectado"
       ],
       "hint": "Modo proxy · cómo usarlo",
       "setPassword": "Poner contraseña",
@@ -1306,16 +1306,16 @@
     },
     "dbNewerThanApp": {
       "title": "Los datos guardados son de una versión más reciente",
-      "msg": "Tus perfiles y ajustes los guardó una versión más reciente de Hiddify y esta versión anterior no puede leerlos. Instala la última versión para conservarlos o bórralos para usar esta versión.",
+      "msg": "Tus perfiles y ajustes los guardó una versión más reciente de DgadenVPN y esta versión anterior no puede leerlos. Instala la última versión para conservarlos o bórralos para usar esta versión.",
       "deleteData": "Borrar datos",
       "deleteConfirm": "Se borran los datos guardados. Tus suscripciones y perfiles locales se vuelven a añadir cuando es posible; todo lo demás que guardó la versión más reciente se pierde.",
       "downloadLatest": "Descargar la última versión"
     },
     "dbBroken": {
       "title": "No se pueden abrir los datos guardados",
-      "msg": "Hiddify no pudo abrir sus perfiles guardados. Borra los datos guardados para empezar de nuevo: tus suscripciones y perfiles locales se vuelven a añadir cuando es posible, y tus ajustes se conservan.",
+      "msg": "DgadenVPN no pudo abrir sus perfiles guardados. Borra los datos guardados para empezar de nuevo: tus suscripciones y perfiles locales se vuelven a añadir cuando es posible, y tus ajustes se conservan.",
       "wipeData": "Borrar datos",
-      "wipeConfirm": "Se borran los datos guardados y Hiddify empieza de nuevo. Los perfiles que aún se pueden leer se vuelven a añadir; el resto no se puede recuperar.",
+      "wipeConfirm": "Se borran los datos guardados y DgadenVPN empieza de nuevo. Los perfiles que aún se pueden leer se vuelven a añadir; el resto no se puede recuperar.",
       "copyError": "Copiar error"
     },
     "telegramChannel": {
@@ -1342,7 +1342,7 @@
     "reconnectMsg": "Reconectando para aplicar los cambios…",
     "forwarding": {
       "title": "El reenvío de IP de Windows bloquea la VPN",
-      "message": "Está activado en «${adapter}». Al desactivarlo, se detienen la zona con cobertura inalámbrica móvil y el uso compartido de Internet en él. Hiddify lo vuelve a activar al desconectarte.",
+      "message": "Está activado en «${adapter}». Al desactivarlo, se detienen la zona con cobertura inalámbrica móvil y el uso compartido de Internet en él. DgadenVPN lo vuelve a activar al desconectarte.",
       "turnOff": "Desactivar",
       "failed": "No se pudo desactivar el reenvío de IP. Desactiva la zona con cobertura inalámbrica móvil en la Configuración de Windows e inténtalo de nuevo."
     },

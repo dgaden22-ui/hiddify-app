@@ -26,7 +26,7 @@
     <string name="widget_disconnect">Disconnect</string>
     <string name="widget_timeout">Timeout</string>
     <string name="widget_insecure">Insecure</string>
-    <string name="widget_open_app">Open Hiddify</string>
+    <string name="widget_open_app">Open DgadenVPN</string>
     <string name="widget_tap_again">Tap again to stop</string>
     <string name="widget_add_profile">Add profile</string>
     <string name="widget_ping">Ping</string>
@@ -45,5 +45,5 @@
     <string name="widget_c_buttons">Buttons</string>
     <string name="widget_c_buttons_hint">Shown in a row under the widget</string>
     <string name="widget_c_save">Save</string>
-    <string name="widget_c_no_profiles">Open Hiddify once to list your profiles here.</string>
+    <string name="widget_c_no_profiles">Open DgadenVPN once to list your profiles here.</string>
 </resources>

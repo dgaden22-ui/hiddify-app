@@ -11,7 +11,7 @@
         <intent
             android:action="com.hiddify.app.CONNECT"
             android:targetClass="com.hiddify.hiddify.ShortcutActivity"
-            android:targetPackage="app.hiddify.com" />
+            android:targetPackage="com.dgaden.vpn" />
     </shortcut>
 
     <shortcut
@@ -22,7 +22,7 @@
         <intent
             android:action="com.hiddify.app.DISCONNECT"
             android:targetClass="com.hiddify.hiddify.ShortcutActivity"
-            android:targetPackage="app.hiddify.com" />
+            android:targetPackage="com.dgaden.vpn" />
     </shortcut>
 
     <shortcut

@@ -1,6 +1,6 @@
 {
   "common": {
-    "appTitle": "Hiddify",
+    "appTitle": "DgadenVPN",
     "start": "시작",
     "version": "버전",
     "ok": "확인",
@@ -1113,12 +1113,12 @@
       "sendHiddifyMsg": "앱이 보고서를 직접 업로드합니다",
       "sent": "보고서를 보냈습니다. 감사합니다!",
       "sendFailed": "보고서를 보내지 못했습니다. 대신 이메일이나 Telegram을 이용해 보세요.",
-      "subject": "Hiddify 충돌 보고서",
+      "subject": "DgadenVPN 충돌 보고서",
       "problemTitle": "문제 신고",
       "problemMsg": "무엇이 잘못됐는지 알려 주세요. 로그가 함께 전송됩니다.",
       "description": "무슨 일이 있었나요? (선택)",
       "descriptionHint": "무엇을 했는지, 무엇을 기대했는지, 대신 무엇을 봤는지",
-      "problemSubject": "Hiddify 문제 보고서",
+      "problemSubject": "DgadenVPN 문제 보고서",
       "back": "뒤로",
       "chooseHow": "어떻게 보내시겠어요?",
       "steps": {

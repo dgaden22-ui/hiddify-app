@@ -111,7 +111,7 @@
       "tapProfileToSwitch": "Tap the profile to switch profiles"
     },
     "homeWidget": {
-      "openApp": "Open Hiddify",
+      "openApp": "Open DgadenVPN",
       "tapAgainToStop": "Tap again to stop",
       "actions": {
         "update": "Update subscription",
@@ -129,7 +129,7 @@
         "buttons": "Buttons",
         "buttonsHint": "Shown in a row under the widget",
         "save": "Save",
-        "noProfiles": "Open Hiddify once to list your profiles here."
+        "noProfiles": "Open DgadenVPN once to list your profiles here."
       }
     },
     "proxies": {
@@ -287,7 +287,7 @@
         "share": "Share",
         "edit": "Edit",
         "shareTitle": "Share proxy",
-        "configHint": "This proxy alone, and any proxy it connects through. Hiddify imports it like any config.",
+        "configHint": "This proxy alone, and any proxy it connects through. DgadenVPN imports it like any config.",
         "editTitle": "Edit as a new profile",
         "editMsg": "“${name}” is copied to a new profile that you can edit. The original stays as it is, since a subscription replaces its proxies on every update.",
         "editConfirm": "Copy and edit",
@@ -325,7 +325,7 @@
         "received": "Received from your phone",
         "from": "From $address",
         "page": {
-          "title": "Send to Hiddify on your TV",
+          "title": "Send to DgadenVPN on your TV",
           "intro": "Add a subscription to your TV in four quick steps, without typing it with the remote.",
           "steps": {
             "network": {
@@ -357,14 +357,14 @@
       "fromDevice": {
         "button": "Other device",
         "title": "Add from another device",
-        "scan": "On a phone with Hiddify, scan this code from Share › Send to another device. Or scan it with any phone's camera, or type the address below in Hiddify or a browser on the other device.",
-        "sameNetwork": "Both devices must be on the same local network. If the firewall asks, allow Hiddify on private networks.",
+        "scan": "On a phone with DgadenVPN, scan this code from Share › Send to another device. Or scan it with any phone's camera, or type the address below in DgadenVPN or a browser on the other device.",
+        "sameNetwork": "Both devices must be on the same local network. If the firewall asks, allow DgadenVPN on private networks.",
         "noNetwork": "This computer is not on a local network. Connect it to Wi-Fi or a cable to add a link from another device.",
         "locked": "Too many wrong codes were tried, so this is locked. Close this and open it again for a new code.",
         "received": "Received from another device",
         "from": "From $address",
         "page": {
-          "title": "Send to Hiddify on your computer",
+          "title": "Send to DgadenVPN on your computer",
           "intro": "Add a subscription to your computer in four quick steps.",
           "steps": {
             "network": {
@@ -381,7 +381,7 @@
             },
             "confirm": {
               "title": "Confirm on the computer",
-              "body": "The link shows up in Hiddify on the computer. Click Import there. Nothing is added until you do."
+              "body": "The link shows up in DgadenVPN on the computer. Click Import there. Nothing is added until you do."
             }
           },
           "label": "Subscription link",
@@ -390,7 +390,7 @@
           "sentTitle": "Sent to your computer",
           "sent": "Now click Import on the computer to add it. You can send another link below.",
           "empty": "Paste a link first.",
-          "footer": "This page works only while “Other device” is open in Hiddify on the computer, and only on your local network."
+          "footer": "This page works only while “Other device” is open in DgadenVPN on the computer, and only on your local network."
         }
       },
       "qrImage": {
@@ -409,7 +409,7 @@
         "unsupported": "This desktop doesn’t let apps capture the screen. Save the QR code as an image and add it with File.",
         "permission": {
           "title": "Allow screen recording",
-          "message": "Turn on Hiddify in System Settings.",
+          "message": "Turn on DgadenVPN in System Settings.",
           "openSettings": "Open Settings"
         }
       },
@@ -484,25 +484,25 @@
         "tooLargeToCopy": "Too large for the clipboard: share or save it as a file",
         "toDevice": {
           "button": "Send to another device",
-          "scanHint": "On the other device, open Hiddify and tap + to add a profile: a TV shows its code there, a computer shows it under “Other device”. Then scan it. Both devices must be on the same network.",
-          "typeHint": "On the other device, open Hiddify, tap + to add a profile and choose “Other device” (a TV shows it by itself). Type the address it shows. Both devices must be on the same network.",
+          "scanHint": "On the other device, open DgadenVPN and tap + to add a profile: a TV shows its code there, a computer shows it under “Other device”. Then scan it. Both devices must be on the same network.",
+          "typeHint": "On the other device, open DgadenVPN, tap + to add a profile and choose “Other device” (a TV shows it by itself). Type the address it shows. Both devices must be on the same network.",
           "typeLabel": "Address",
           "send": "Send",
           "sent": "Sent. Press Import on the other device to add it.",
-          "notCode": "That is not an address Hiddify shows for this. On the other device, tap + to add a profile to show it.",
+          "notCode": "That is not an address DgadenVPN shows for this. On the other device, tap + to add a profile to show it.",
           "expired": "The other device takes no links at this address. Check the address, or open it again there and use the new one.",
           "busy": "The other device has too many links waiting. Import or discard them there, then try again.",
-          "unreachable": "Couldn't reach the other device. Make sure both are on the same network and that its firewall allows Hiddify."
+          "unreachable": "Couldn't reach the other device. Make sure both are on the same network and that its firewall allows DgadenVPN."
         },
         "mode": {
           "lockStep": "Lock",
-          "lockStepHint": "Encrypt it for the Hiddify app",
+          "lockStepHint": "Encrypt it for the DgadenVPN app",
           "lockNone": "None",
           "lockNoneHint": "Anyone can read it",
           "lockFields": "Important parts",
           "lockFieldsHint": "Servers, addresses and keys are encrypted; the rest stays editable",
           "lockWhole": "All",
-          "lockWholeHint": "Everything is encrypted; only Hiddify can run it",
+          "lockWholeHint": "Everything is encrypted; only DgadenVPN can run it",
           "linkOnly": "Only the link is disguised: a subscription's content comes plain from its server",
           "noLockEncrypted": "Already encrypted: it can only be disguised",
           "disguiseStep": "Disguise",
@@ -533,11 +533,11 @@
           "openNone": "None",
           "openDevice": "Device ID",
           "openPassword": "Password",
-          "openNoneHint": "Anyone with Hiddify can open it",
-          "openNoneReadableHint": "Anyone with Hiddify can open it, and the text itself can be read",
-          "openNoneDisguisedHint": "Disguised text is always encrypted for the Hiddify app: any Hiddify opens it",
-          "openDeviceHint": "Hiddify opens it by itself only on the device with this ID; elsewhere the ID is its password. Paste the receiver's ID to make it theirs. Left empty, only the Hiddify app is needed.",
-          "openPasswordHint": "Hiddify opens it only with this password. Left empty, only the Hiddify app is needed.",
+          "openNoneHint": "Anyone with DgadenVPN can open it",
+          "openNoneReadableHint": "Anyone with DgadenVPN can open it, and the text itself can be read",
+          "openNoneDisguisedHint": "Disguised text is always encrypted for the DgadenVPN app: any DgadenVPN opens it",
+          "openDeviceHint": "DgadenVPN opens it by itself only on the device with this ID; elsewhere the ID is its password. Paste the receiver's ID to make it theirs. Left empty, only the DgadenVPN app is needed.",
+          "openPasswordHint": "DgadenVPN opens it only with this password. Left empty, only the DgadenVPN app is needed.",
           "deviceId": "Device ID (HWID)",
           "shareText": "Send text",
           "shareTextHint": "The text itself, into a messenger or SMS",
@@ -912,7 +912,7 @@
         "enableAnalyticsMsg": "Send analytics and crash reports from your device to help improve the app",
         "dynamicNotification": "Display speed in notification",
         "externalControl": "Control from other apps",
-        "externalControlMsg": "Shortcuts, Tasker, and other apps can connect and disconnect the VPN. When off, they only open Hiddify.",
+        "externalControlMsg": "Shortcuts, Tasker, and other apps can connect and disconnect the VPN. When off, they only open DgadenVPN.",
         "hapticFeedback": "Haptic feedback",
         "alwaysOnVpn": "Always-on VPN",
         "actionAtClosing": "When closing the window",
@@ -1335,9 +1335,9 @@
           "sni": "SNI spoof (experimental)",
           "off": "Off",
           "method": "SNI spoof method",
-          "needsAdmin": "Needs administrator (root) permission. Hiddify asks for it when you connect, unless you chose to connect without it; without it the SNI spoof stays off.",
-          "needsRoot": "Needs root permission, which Hiddify does not have on this device: the SNI spoof stays off.",
-          "needsVpnMode": "Needs root permission, which Hiddify has only in VPN mode: in proxy mode the SNI spoof stays off.",
+          "needsAdmin": "Needs administrator (root) permission. DgadenVPN asks for it when you connect, unless you chose to connect without it; without it the SNI spoof stays off.",
+          "needsRoot": "Needs root permission, which DgadenVPN does not have on this device: the SNI spoof stays off.",
+          "needsVpnMode": "Needs root permission, which DgadenVPN has only in VPN mode: in proxy mode the SNI spoof stays off.",
           "ttl": "SNI spoof TTL",
           "ttlDefault": "Default (8)",
           "fakeTtlInfo": "fake-ttl needs no root permission. The fake is sent with a small TTL so it never reaches the server: set the TTL lower than the number of hops to the server. If connections fail, lower it.",
@@ -1629,7 +1629,7 @@
         "disconnectedMsg": "The test checks what sites can learn about you while you’re connected.",
         "waiting": "Waiting for the connection…",
         "noTestPort": "The test can’t reach the connection",
-        "noTestPortMsg": "Android keeps Hiddify itself outside the VPN, so the test goes through a private port of the connection, and it didn’t open. Reconnect, then test again."
+        "noTestPortMsg": "Android keeps DgadenVPN itself outside the VPN, so the test goes through a private port of the connection, and it didn’t open. Reconnect, then test again."
       },
       "route": {
         "you": "You",
@@ -1674,7 +1674,7 @@
         "leakTipProxy": "In proxy mode, apps that aren’t set to use the proxy look up names themselves. VPN mode sends the DNS of every app through the proxy.",
         "leakTipVpn": "Names are looked up outside the proxy. Set the remote DNS to a public server, such as 1.1.1.1.",
         "notAnswered": "Your DNS server isn’t the one answering",
-        "notAnsweredTip": "${server} didn’t answer through your proxy, so Hiddify asked a fallback DNS server. Your lookups still go through the proxy. Check the address, or pick another DNS server.",
+        "notAnsweredTip": "${server} didn’t answer through your proxy, so DgadenVPN asked a fallback DNS server. Your lookups still go through the proxy. Check the address, or pick another DNS server.",
         "yourServer": "Your DNS server",
         "answered": "Answers your lookups, through your proxy",
         "notAnsweredShort": "Didn’t answer: a fallback server did",
@@ -1769,7 +1769,7 @@
         "open": "Open in torrent app",
         "port": "Port ${port}",
         "unsureTip": "If ${org} is your internet provider, your torrent client goes around the proxy.",
-        "leakTip": "Your torrent client goes around the proxy. Use VPN mode, or set the client’s proxy to Hiddify’s local proxy.",
+        "leakTip": "Your torrent client goes around the proxy. Use VPN mode, or set the client’s proxy to DgadenVPN’s local proxy.",
         "noAnswer": "ipleak.net didn’t answer. Trying again…"
       },
       "services": {
@@ -1847,7 +1847,7 @@
         "vpn": "Runs in VPN mode with strict routes, so every app goes through the tunnel.",
         "region": "Sites of your region go through the proxy too, not around it.",
         "customRouting": "Custom routing is on: sites of your region and those your routing rules send direct go around the proxy and see your own IP.",
-        "drop": "While the VPN connects, and if it drops or Hiddify stops by itself, traffic is blocked instead of going out directly."
+        "drop": "While the VPN connects, and if it drops or DgadenVPN stops by itself, traffic is blocked instead of going out directly."
       },
       "options": "Options",
       "firewall": "Firewall block",
@@ -1874,12 +1874,12 @@
       "quick": "Show in quick settings",
       "quickSubtitle": "Always shown there while it's on.",
       "alwaysOn": "Always-on VPN",
-      "alwaysOnSubtitle": "Also turn on Block connections without VPN in Android's settings, so traffic stays blocked even when Hiddify isn't running.",
+      "alwaysOnSubtitle": "Also turn on Block connections without VPN in Android's settings, so traffic stays blocked even when DgadenVPN isn't running.",
       "leakTest": "Check for leaks",
       "leakTestSubtitle": "See what sites can learn about you",
       "warning": {
         "title": "Turn on the kill switch?",
-        "intro": "Hiddify will keep every byte inside the VPN. That also means:",
+        "intro": "DgadenVPN will keep every byte inside the VPN. That also means:",
         "noInternet": "If the VPN drops or can't connect, you have no internet until it connects again or you turn the kill switch off.",
         "vpnMode": "VPN mode is required and can't be changed while it's on.",
         "admin": "On this computer it runs with administrator rights, to keep a firewall rule in place.",
@@ -1892,7 +1892,7 @@
       "bySystemSubtitle": "Apple's VPN sends all traffic into the tunnel and blocks it while the tunnel is down. No firewall rule or administrator rights needed.",
       "releaseFailed": {
         "title": "The firewall is still on",
-        "msg": "Hiddify couldn't remove the kill switch firewall, so your internet may still be blocked. Hiddify keeps trying in the background. Try again now?",
+        "msg": "DgadenVPN couldn't remove the kill switch firewall, so your internet may still be blocked. DgadenVPN keeps trying in the background. Try again now?",
         "retry": "Try again"
       }
     }
@@ -1977,7 +1977,7 @@
       "updateNow": "Update now",
       "downloading": "Downloading…",
       "installing": "Starting the installer…",
-      "allowInstall": "Allow Hiddify to install apps in the settings that opened, then try again.",
+      "allowInstall": "Allow DgadenVPN to install apps in the settings that opened, then try again.",
       "ready": "The update is downloaded and ready to install.",
       "install": "Install",
       "failed": "The update could not be installed.",
@@ -2013,7 +2013,7 @@
       },
       "addProfileFromFilesWarning": {
         "title": "Add profiles from files?",
-        "message": "These files were opened with Hiddify:\n${names}\nAdd them as profiles?"
+        "message": "These files were opened with DgadenVPN:\n${names}\nAdd them as profiles?"
       },
       "importRouteRuleByDeepLinkWarning": {
         "title": "Import route rule?",
@@ -2030,7 +2030,7 @@
         "someApps": "Browsers and most apps",
         "switched": "Switched to system proxy mode. You can change it in Settings.",
         "waitingTitle": "Waiting for administrator permission",
-        "waitingMsg": "Hiddify is waiting for you to allow VPN mode.",
+        "waitingMsg": "DgadenVPN is waiting for you to allow VPN mode.",
         "waitingWhere": "In the window that opened:",
         "waitingWindows": "Click “Yes”.",
         "waitingMac": "Enter your Mac password and confirm.",
@@ -2047,22 +2047,22 @@
         "helpProsTitle": "Good points",
         "helpConsTitle": "Keep in mind",
         "helpVpn": {
-          "what": "Hiddify adds a virtual network to your computer, and every app's internet traffic goes through it on its own: browsers, Telegram, games, updates and the rest. Nothing has to be set up in each app.",
+          "what": "DgadenVPN adds a virtual network to your computer, and every app's internet traffic goes through it on its own: browsers, Telegram, games, updates and the rest. Nothing has to be set up in each app.",
           "pros": [
-            "Every app goes through Hiddify, with no settings in each app.",
+            "Every app goes through DgadenVPN, with no settings in each app.",
             "Apps that ignore proxy settings, such as Telegram and games, work too.",
-            "Name lookups (DNS) go through Hiddify as well, so sites blocked that way open too."
+            "Name lookups (DNS) go through DgadenVPN as well, so sites blocked that way open too."
           ],
           "cons": [
-            "The first time, your computer asks for administrator permission, to install Hiddify's background service. After that it connects without asking.",
+            "The first time, your computer asks for administrator permission, to install DgadenVPN's background service. After that it connects without asking.",
             "Turn off other VPN apps while you use it: two at once get in each other's way."
           ]
         },
         "helpSystemProxy": {
-          "what": "Hiddify changes your computer's proxy setting. Apps that follow that setting, such as web browsers, send their traffic through Hiddify; the rest connect directly, as if Hiddify were off.",
+          "what": "DgadenVPN changes your computer's proxy setting. Apps that follow that setting, such as web browsers, send their traffic through DgadenVPN; the rest connect directly, as if DgadenVPN were off.",
           "pros": [
             "No administrator permission needed.",
-            "Quick to turn on and off, and Hiddify puts the setting back when you disconnect.",
+            "Quick to turn on and off, and DgadenVPN puts the setting back when you disconnect.",
             "Works next to other network tools on your computer."
           ],
           "cons": [
@@ -2074,9 +2074,9 @@
         "routerCovers": "This computer and the devices that use it as their gateway",
         "useRouter": "Use router mode",
         "helpRouter": {
-          "what": "VPN mode for a whole network: Hiddify also carries the traffic of the phones, TVs and computers whose gateway is this computer, with nothing to set up on them.",
+          "what": "VPN mode for a whole network: DgadenVPN also carries the traffic of the phones, TVs and computers whose gateway is this computer, with nothing to set up on them.",
           "pros": [
-            "Every device behind this computer goes through Hiddify.",
+            "Every device behind this computer goes through DgadenVPN.",
             "Uses nftables, so it is fast and keeps working for apps that ignore proxies."
           ],
           "cons": [
@@ -2279,20 +2279,20 @@
       "scrubSecrets": "Removing IPs, domains and keys",
       "encryptingLogs": "Encrypting logs",
       "notEncrypted": "Logs are not encrypted",
-      "title": "Hiddify crashed last time",
+      "title": "DgadenVPN crashed last time",
       "msg": "Send a report so we can fix it. The logs come along.",
-      "closedByDeviceTitle": "Your device closed Hiddify",
-      "closedByDeviceMsg": "The VPN stopped, but this was not a crash. To keep it on, turn off battery saving for Hiddify, and allow autostart if your phone has that setting.",
+      "closedByDeviceTitle": "Your device closed DgadenVPN",
+      "closedByDeviceMsg": "The VPN stopped, but this was not a crash. To keep it on, turn off battery saving for DgadenVPN, and allow autostart if your phone has that setting.",
       "sendHiddify": "Send to Hiddify",
       "sendHiddifyMsg": "The app uploads the report itself",
       "sent": "Report sent. Thank you!",
       "sendFailed": "Could not send the report. Try email or Telegram instead.",
-      "subject": "Hiddify crash report",
+      "subject": "DgadenVPN crash report",
       "problemTitle": "Report a problem",
       "problemMsg": "Tell us what went wrong. The logs come along.",
       "description": "What happened? (optional)",
       "descriptionHint": "What you did, what you expected, what you saw instead",
-      "problemSubject": "Hiddify problem report",
+      "problemSubject": "DgadenVPN problem report",
       "back": "Back",
       "chooseHow": "How do you want to send it?",
       "steps": {
@@ -2327,7 +2327,7 @@
         "step1Msg": "It turns itself off after that",
         "step2": "Connect again and make the problem happen",
         "step2Msg": "Do exactly what you did when it went wrong",
-        "step2Connected": "Hiddify reconnects by itself to start logging. Now do what went wrong before.",
+        "step2Connected": "DgadenVPN reconnects by itself to start logging. Now do what went wrong before.",
         "step3": "Come back here and send your report",
         "step3Msg": "Report a problem again, then describe what you saw",
         "privacy": "IPs, domains and keys are removed before anything leaves your device. Logging returns to normal after $minutes minutes.",
@@ -2413,7 +2413,7 @@
         "Open the app's proxy settings",
         "Choose SOCKS5 or HTTP",
         "Enter the values below · tap to copy",
-        "Keep Hiddify connected"
+        "Keep DgadenVPN connected"
       ],
       "hint": "Proxy mode · how to use",
       "setPassword": "Set password",
@@ -2434,16 +2434,16 @@
     },
     "dbNewerThanApp": {
       "title": "Saved data is from a newer version",
-      "msg": "Your profiles and settings were saved by a newer version of Hiddify, and this older version cannot read them. Install the latest version to keep them, or delete them to use this version.",
+      "msg": "Your profiles and settings were saved by a newer version of DgadenVPN, and this older version cannot read them. Install the latest version to keep them, or delete them to use this version.",
       "deleteData": "Wipe data",
       "deleteConfirm": "The saved data is wiped. Your subscriptions and local profiles are added back where possible; anything else saved by the newer version is lost.",
       "downloadLatest": "Download latest version"
     },
     "dbBroken": {
       "title": "Saved data can't be opened",
-      "msg": "Hiddify couldn't open its saved profiles. Wipe the saved data to start again: your subscriptions and local profiles are added back where possible, and your settings are kept.",
+      "msg": "DgadenVPN couldn't open its saved profiles. Wipe the saved data to start again: your subscriptions and local profiles are added back where possible, and your settings are kept.",
       "wipeData": "Wipe data",
-      "wipeConfirm": "The saved data is wiped and Hiddify starts again. Profiles that can still be read are added back; the rest can't be recovered.",
+      "wipeConfirm": "The saved data is wiped and DgadenVPN starts again. Profiles that can still be read are added back; the rest can't be recovered.",
       "copyError": "Copy error"
     },
     "telegramChannel": {
@@ -2481,11 +2481,11 @@
     "errorDetails": "Error details",
     "reconnect": "Reconnect",
     "reconnectMsg": "Reconnecting to apply changes…",
-    "linkConnectAsk": "A link asks Hiddify to connect. Connect now?",
-    "linkDisconnectAsk": "A link asks Hiddify to disconnect. Disconnect now?",
+    "linkConnectAsk": "A link asks DgadenVPN to connect. Connect now?",
+    "linkDisconnectAsk": "A link asks DgadenVPN to disconnect. Disconnect now?",
     "forwarding": {
       "title": "IP forwarding in Windows blocks the VPN",
-      "message": "It is on for “${adapter}”. Turning it off stops Mobile hotspot and internet sharing on it. Hiddify turns it back on when you disconnect.",
+      "message": "It is on for “${adapter}”. Turning it off stops Mobile hotspot and internet sharing on it. DgadenVPN turns it back on when you disconnect.",
       "turnOff": "Turn off",
       "failed": "Couldn’t turn off IP forwarding. Turn off Mobile hotspot in Windows Settings, then try again."
     },
@@ -2540,11 +2540,11 @@
         },
         "unreadable": {
           "title": "No server found in the subscription",
-          "why": "Hiddify could not read any server in what it received."
+          "why": "DgadenVPN could not read any server in what it received."
         },
         "tips": [
           "Get the link again from your VPN provider and copy it whole",
-          "The link may be made for another app: ask your VPN provider for a link that works in Hiddify"
+          "The link may be made for another app: ask your VPN provider for a link that works in DgadenVPN"
         ],
         "received": "What was received",
         "headers": "Headers",
