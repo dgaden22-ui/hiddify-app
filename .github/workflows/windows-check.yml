@@ -1,0 +1,32 @@
+# Installs a published release on a clean Windows and checks it (.github/windows-check/check.ps1).
+# Pushing to the windows-check branch checks the trial release again without a build.
+name: Windows check
+on:
+  workflow_call:
+    inputs:
+      tag-name:
+        type: string
+        required: true
+  push:
+    branches: [windows-check]
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install, start and check
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag-name || 'trial-hiddify-6.2.1' }}
+        run: .github/windows-check/check.ps1 -Tag $env:TAG
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-check
+          path: check-out
+          retention-days: 7

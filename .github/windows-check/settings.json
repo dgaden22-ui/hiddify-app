@@ -1,0 +1,70 @@
+{
+  "region": "other",
+  "log-level": "info",
+  "mixed-port": 12434,
+  "enable-tun": true,
+  "set-system-proxy": false,
+  "find-process": true,
+  "default-proxy": "🇸🇬 Сингапур",
+  "balancer-strategy": "round-robin",
+  "connection-test-url": "http://cp.cloudflare.com",
+  "url-test-interval": 600,
+  "remote-dns-address": "1.1.1.1",
+  "direct-dns-address": "1.1.1.1",
+  "route-rule": {
+    "rules": [
+      {
+        "list_order": 0,
+        "enabled": true,
+        "name": "runner",
+        "outbound": 1,
+        "process_name": [
+          "Runner.Listener.exe",
+          "Runner.Worker.exe",
+          "direct.exe"
+        ]
+      },
+      {
+        "list_order": 1,
+        "enabled": true,
+        "name": "ru",
+        "outbound": 1,
+        "domain_suffix": [
+          "localtest.ru"
+        ]
+      },
+      {
+        "list_order": 2,
+        "enabled": true,
+        "name": "chrome",
+        "outbound": 0,
+        "process_name": [
+          "chrome.exe"
+        ],
+        "proxy_filter": "^🇩🇪 Германия$"
+      },
+      {
+        "list_order": 3,
+        "enabled": true,
+        "name": "site",
+        "outbound": 0,
+        "domain_suffix": [
+          "google.com"
+        ],
+        "proxy_filter": "^🇩🇪 Германия$"
+      },
+      {
+        "list_order": 4,
+        "enabled": true,
+        "name": "missing",
+        "outbound": 0,
+        "domain_suffix": [
+          "example.org"
+        ],
+        "proxy_filter": "^Франция$"
+      }
+    ]
+  },
+  "strict-route": true,
+  "mtu": 9000
+}
