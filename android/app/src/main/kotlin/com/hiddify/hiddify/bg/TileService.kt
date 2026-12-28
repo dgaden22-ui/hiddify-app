@@ -1,8 +1,11 @@
 package com.hiddify.hiddify.bg
 
+import android.annotation.SuppressLint
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
@@ -35,6 +38,11 @@ class TileService : TileService(), ServiceConnection.Callback {
         }
     }
 
+    override fun onCreate() {
+        Application.initialize(this)
+        super.onCreate()
+    }
+
     override fun onStartListening() {
         super.onStartListening()
         connection.connect()
@@ -47,14 +55,18 @@ class TileService : TileService(), ServiceConnection.Callback {
     private fun toggleService() {
         when (connection.status) {
             Status.Stopped -> {
-                Settings.startCoreAfterStartingService = true
-                BoxService.start()
+                BoxService.start(startCore = true)
                 qsTile?.apply {
                     state = Tile.STATE_ACTIVE
                     updateTile()
                 }
             }
             Status.Started -> {
+                // with the kill switch on, the tile opens the app, where holding the button stops
+                if (KillSwitch.holdToStop) {
+                    openApp()
+                    return
+                }
                 BoxService.stop()
                 qsTile?.apply {
                     state = Tile.STATE_INACTIVE
@@ -62,6 +74,20 @@ class TileService : TileService(), ServiceConnection.Callback {
                 }
             }
             else -> {}
+        }
+    }
+
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun openApp() {
+        val intent = KillSwitch.openAppIntent(this)
+        // Android 14 takes only a pending intent here, and throws on a plain one
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startActivityAndCollapse(
+                PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            )
+        } else {
+            startActivityAndCollapse(intent)
         }
     }
 

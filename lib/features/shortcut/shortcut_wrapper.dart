@@ -1,12 +1,14 @@
-import 'dart:io';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hiddify/core/router/bottom_sheets/bottom_sheets_notifier.dart';
 import 'package:hiddify/core/router/go_router/go_router_notifier.dart';
+import 'package:hiddify/core/widget/arrow_keys_leave_text_field.dart';
 import 'package:hiddify/features/window/notifier/window_notifier.dart';
+import 'package:hiddify/utils/platform_utils.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 class ShortcutWrapper extends HookConsumerWidget {
   const ShortcutWrapper(this.child, {super.key});
@@ -20,11 +22,11 @@ class ShortcutWrapper extends HookConsumerWidget {
         // Android TV D-pad select support
         LogicalKeySet(LogicalKeyboardKey.select): const ActivateIntent(),
         if (!kIsWeb) ...{
-          if (Platform.isLinux) ...{
+          if (PlatformUtils.isLinux) ...{
             // quit app using Control+Q on Linux
             const SingleActivator(LogicalKeyboardKey.keyQ, control: true): QuitAppIntent(),
           },
-          if (Platform.isMacOS) ...{
+          if (PlatformUtils.isMacOS) ...{
             // close window using Command+W on macOS
             const SingleActivator(LogicalKeyboardKey.keyW, meta: true): CloseWindowIntent(),
 
@@ -60,15 +62,17 @@ class ShortcutWrapper extends HookConsumerWidget {
           ),
           PasteIntent: CallbackAction(
             onInvoke: (_) async {
+              // the sheet reads the clipboard as its clipboard button does: the text, else on desktop the
+              // image of a QR code
               if (rootNavKey.currentContext != null) {
-                final captureResult = await Clipboard.getData(Clipboard.kTextPlain).then((value) => value?.text ?? '');
-                ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile(url: captureResult);
+                unawaited(ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile(paste: true));
               }
               return null;
             },
           ),
         },
-        child: child,
+        // a TV remote's arrows leave a text field once the caret cannot move, as in an Android EditText
+        child: ArrowKeysLeaveTextField(enabled: !kIsWeb && PlatformUtils.isAndroid, child: child),
       ),
     );
   }

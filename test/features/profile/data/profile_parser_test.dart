@@ -53,6 +53,7 @@ void main() {
   const validBaseUrl = "https://example.com/configurations/user1/filename.yaml";
   const validExtendedUrl = "https://example.com/configurations/user1/filename.yaml?test#b";
   const validSupportUrl = "https://example.com/support";
+  const validIpinfoUrl = "https://example.com/ipapi/json";
 
   group("parse", () {
     test("Should use filename in url with no headers and fragment", () {
@@ -116,6 +117,7 @@ void main() {
         "subscription-userinfo": ["upload=0;download=1024;total=10240.5;expire=1704054600.55"],
         "profile-web-page-url": [validBaseUrl],
         "support-url": [validSupportUrl],
+        "ipinfo-url": [validIpinfoUrl],
       };
       // This fix occurs in the _downloadProfile method within ProfileParser, and the fixed headers are passed to populateHeaders
       final fixedHeaders = headers.map((key, value) {
@@ -125,6 +127,7 @@ void main() {
       final allHeaders = ProfileParser.populateHeaders(content: '', remoteHeaders: fixedHeaders);
       expect(allHeaders.isRight(), true);
       allHeaders.match((l) {}, (r) {
+        expect(r['ipinfo-url'], equals(validIpinfoUrl));
         final profile = ProfileParser.parse(
           tempFilePath: '',
           profile: ProfileEntity.remote(
@@ -157,6 +160,8 @@ void main() {
               );
               expect(rp.webPageUrl, equals(validBaseUrl));
               expect(rp.supportUrl, equals(validSupportUrl));
+              // Kept in populatedHeaders only — not a dedicated entity/DB field.
+              expect(rp.populatedHeaders?['ipinfo-url'], equals(validIpinfoUrl));
             },
             local: (lp) {},
           );
@@ -347,7 +352,10 @@ void main() {
 
   group("content-disposition (#6)", () {
     test("reads the quoted ASCII form", () {
-      expect(ProfileParser.filenameFromContentDisposition('attachment; filename="MyProfile.txt"'), equals("MyProfile.txt"));
+      expect(
+        ProfileParser.filenameFromContentDisposition('attachment; filename="MyProfile.txt"'),
+        equals("MyProfile.txt"),
+      );
     });
 
     test("decodes the RFC 5987 extended form (non-ASCII)", () {
@@ -385,6 +393,33 @@ void main() {
       expectRemote(parseRemoteWithHeaders({"content-disposition": header}), (rp) {
         expect(rp.name, equals(persian));
       });
+    });
+  });
+
+  group("profile-title base64", () {
+    test("decodes a padded value", () {
+      expect(ProfileParser.decodeBase64Title(base64.encode(utf8.encode("My VPN"))), equals("My VPN"));
+    });
+
+    test("decodes a value without padding (previously threw)", () {
+      final padded = base64.encode(utf8.encode("Stockholm 1"));
+      expect(padded.endsWith("="), isTrue);
+      expect(ProfileParser.decodeBase64Title(padded.replaceAll("=", "")), equals("Stockholm 1"));
+    });
+
+    test("invalid base64 falls through to the next name source (previously threw)", () {
+      expectRemote(
+        parseRemoteWithHeaders({"profile-title": "base64:not base64!"}, url: "https://example.com/sub#Fallback"),
+        (rp) => expect(rp.name, equals("Fallback")),
+      );
+    });
+
+    test("parse() uses an unpadded base64 title (previously threw)", () {
+      final unpadded = base64.encode(utf8.encode("Stockholm 1")).replaceAll("=", "");
+      expectRemote(
+        parseRemoteWithHeaders({"profile-title": "base64:$unpadded"}),
+        (rp) => expect(rp.name, equals("Stockholm 1")),
+      );
     });
   });
 
@@ -454,6 +489,89 @@ void main() {
       );
     });
 
+    test("an infinite total is unlimited, not a rejected profile", () {
+      expectRemote(
+        parseRemoteWithHeaders({
+          "profile-title": "p",
+          "subscription-userinfo": "upload=100;download=200;total=1e999;expire=1704054600",
+        }),
+        (rp) {
+          expect(rp.subInfo!.download, equals(200));
+          expect(rp.subInfo!.total, equals(ProfileParser.infiniteTrafficThreshold + 1));
+          expect(rp.subInfo!.expire, equals(DateTime.fromMillisecondsSinceEpoch(1704054600 * 1000)));
+        },
+      );
+    });
+
+    test("NaN or negative upload yields null subInfo but still parses", () {
+      for (final upload in ["NaN", "-1", "-Infinity"]) {
+        expectRemote(
+          parseRemoteWithHeaders({
+            "profile-title": "p",
+            "subscription-userinfo": "upload=$upload;download=200;total=1000;expire=1704054600",
+          }),
+          (rp) {
+            expect(rp.subInfo, isNull);
+            expect(rp.name, equals("p"));
+          },
+        );
+      }
+    });
+
+    test("an expiry beyond DateTime's range is no expiry", () {
+      for (final expire in ["9999999999999", "99999999999999999999", "1e999"]) {
+        expectRemote(
+          parseRemoteWithHeaders({
+            "profile-title": "p",
+            "subscription-userinfo": "upload=100;download=200;total=1000;expire=$expire",
+          }),
+          (rp) {
+            expect(rp.subInfo!.total, equals(1000));
+            expect(
+              rp.subInfo!.expire,
+              equals(DateTime.fromMillisecondsSinceEpoch(ProfileParser.infiniteTimeThreshold * 1000)),
+            );
+          },
+        );
+      }
+    });
+
+    test("an expiry that cannot be an instant is no expiry, not expired (#2356)", () {
+      for (final expire in ["1", "7", "30", "999999999"]) {
+        expectRemote(
+          parseRemoteWithHeaders({
+            "profile-title": "p",
+            "subscription-userinfo": "upload=0;download=0;total=5368709120;expire=$expire",
+          }),
+          (rp) {
+            expect(rp.subInfo!.isExpired, isFalse, reason: "expire=$expire");
+            expect(rp.subInfo!.hasNoExpiry, isTrue, reason: "expire=$expire");
+            expect(
+              rp.subInfo!.expire,
+              equals(DateTime.fromMillisecondsSinceEpoch(ProfileParser.infiniteTimeThreshold * 1000)),
+            );
+          },
+        );
+      }
+    });
+
+    test("a real expiry is kept, past or future (#2356)", () {
+      final inSevenDays = DateTime.now().add(const Duration(days: 7)).millisecondsSinceEpoch ~/ 1000;
+      for (final (expire, expired) in [(inSevenDays, false), (ProfileParser.minimumExpireTimestamp, true)]) {
+        expectRemote(
+          parseRemoteWithHeaders({
+            "profile-title": "p",
+            "subscription-userinfo": "upload=0;download=0;total=5368709120;expire=$expire",
+          }),
+          (rp) {
+            expect(rp.subInfo!.expire, equals(DateTime.fromMillisecondsSinceEpoch(expire * 1000)));
+            expect(rp.subInfo!.isExpired, equals(expired));
+            expect(rp.subInfo!.hasNoExpiry, isFalse);
+          },
+        );
+      }
+    });
+
     test("decimals are truncated to int", () {
       expectRemote(
         parseRemoteWithHeaders({
@@ -490,6 +608,15 @@ void main() {
       );
     });
 
+    // a number of hours past what a Duration holds made a wrong, even negative, interval
+    test("a huge interval is held to a year", () {
+      expectRemote(
+        parseRemoteWithHeaders({"profile-title": "p", "profile-update-interval": "999999999999999"}),
+        (rp) =>
+            expect(rp.options, equals(const ProfileOptions(updateInterval: Duration(hours: maxUpdateIntervalHours)))),
+      );
+    });
+
     test("zero or negative is ignored", () {
       expectRemote(
         parseRemoteWithHeaders({"profile-title": "p", "profile-update-interval": "0"}),
@@ -508,20 +635,18 @@ void main() {
 
     test("whitespace content-disposition falls through to the url fragment", () {
       expectRemote(
-        parseRemoteWithHeaders(
-          {"content-disposition": whitespaceContentDisposition},
-          url: "https://example.com/config#RealName",
-        ),
+        parseRemoteWithHeaders({
+          "content-disposition": whitespaceContentDisposition,
+        }, url: "https://example.com/config#RealName"),
         (rp) => expect(rp.name, equals("RealName")),
       );
     });
 
     test("whitespace content-disposition falls through to the url filename", () {
       expectRemote(
-        parseRemoteWithHeaders(
-          {"content-disposition": whitespaceContentDisposition},
-          url: "https://example.com/myconfig.json",
-        ),
+        parseRemoteWithHeaders({
+          "content-disposition": whitespaceContentDisposition,
+        }, url: "https://example.com/myconfig.json"),
         (rp) => expect(rp.name, equals("myconfig")),
       );
     });
@@ -545,7 +670,7 @@ void main() {
     test("warp header sets extra_security + warp mode", () {
       final o = decodeOverride(headers: {"extra-security": "warp"});
       expect(o["chain-status"], equals("extra_security"));
-      expect((o["extra-security"] as Map)["mode"], equals("warp"));
+      expect((o["extra-security"] as Map)["mode"], equals("warp_auto"));
     });
 
     test("psiphon header sets psiphon mode", () {
@@ -575,7 +700,7 @@ void main() {
 
     test("UserOverride enables warp without a header", () {
       final o = decodeOverride(userOverride: const UserOverride(extraSecurity: "warp"));
-      expect((o["extra-security"] as Map)["mode"], equals("warp"));
+      expect((o["extra-security"] as Map)["mode"], equals("warp_auto"));
     });
 
     test("UserOverride takes precedence over the header", () {
@@ -591,7 +716,7 @@ void main() {
         headers: {"extra-security": "warp"},
         userOverride: const UserOverride(extraSecurity: "garbage"),
       );
-      expect((o["extra-security"] as Map)["mode"], equals("warp"));
+      expect((o["extra-security"] as Map)["mode"], equals("warp_auto"));
     });
   });
 
@@ -649,6 +774,66 @@ void main() {
     });
   });
 
+  group("profileOverride - block-quic header (#2735)", () {
+    test("false, 0 or off turns it off, as a bool", () {
+      expect(decodeOverride(headers: {"block-quic": "false"})["block-quic"], isFalse);
+      expect(decodeOverride(headers: {"block-quic": " 0 "})["block-quic"], isFalse);
+      expect(decodeOverride(headers: {"block-quic": "OFF"})["block-quic"], isFalse);
+    });
+
+    test("anything else is no header: a subscription cannot turn it on against the user", () {
+      for (final value in ["true", "1", "yes", "", "quic"]) {
+        expect(decodeOverride(headers: {"block-quic": value}).containsKey("block-quic"), isFalse, reason: value);
+      }
+    });
+
+    test("no header leaves it unset", () {
+      expect(decodeOverride(headers: {}).containsKey("block-quic"), isFalse);
+    });
+
+    test("is kept from the HTTP headers and from a content line", () {
+      final remote = ProfileParser.populateHeaders(content: '', remoteHeaders: {"block-quic": "true"});
+      expect(remote.getOrElse((_) => {})["block-quic"], "true");
+      final content = ProfileParser.populateHeaders(content: "#block-quic: true\nvless://x@1.2.3.4:443#a");
+      expect(content.getOrElse((_) => {})["block-quic"], "true");
+    });
+  });
+
+  group("profileOverride - connection-test-url header (#2591)", () {
+    test("an http(s) URL is the profile's test URL", () {
+      expect(
+        decodeOverride(headers: {"connection-test-url": " https://example.org/ "})["connection-test-url"],
+        "https://example.org/",
+      );
+      expect(
+        decodeOverride(headers: {"connection-test-url": "http://example.org"})["connection-test-url"],
+        "http://example.org",
+      );
+    });
+
+    test("anything else is no header", () {
+      for (final value in ["", "example.org", "ftp://example.org", "https://", "not a url"]) {
+        expect(
+          decodeOverride(headers: {"connection-test-url": value}).containsKey("connection-test-url"),
+          isFalse,
+          reason: value,
+        );
+      }
+    });
+
+    test("is kept from the HTTP headers and from a content line", () {
+      final remote = ProfileParser.populateHeaders(
+        content: '',
+        remoteHeaders: {"connection-test-url": "https://example.org"},
+      );
+      expect(remote.getOrElse((_) => {})["connection-test-url"], "https://example.org");
+      final content = ProfileParser.populateHeaders(
+        content: "//connection-test-url: https://example.org\nvless://x@1.2.3.4:443#a",
+      );
+      expect(content.getOrElse((_) => {})["connection-test-url"], "https://example.org");
+    });
+  });
+
   group("profileOverride - old boolean headers are dropped", () {
     test("enable-warp is ignored", () {
       expect(decodeOverride(headers: {"enable-warp": "true"}).containsKey("chain-status"), isFalse);
@@ -660,10 +845,8 @@ void main() {
   });
 
   group("populateHeaders - fragment/extra-security intake", () {
-    Map<String, dynamic> populate(Map<String, dynamic> remoteHeaders) => ProfileParser.populateHeaders(
-      content: '',
-      remoteHeaders: remoteHeaders,
-    ).getOrElse((_) => <String, dynamic>{});
+    Map<String, dynamic> populate(Map<String, dynamic> remoteHeaders) =>
+        ProfileParser.populateHeaders(content: '', remoteHeaders: remoteHeaders).getOrElse((_) => <String, dynamic>{});
 
     test("empty fragment header is dropped", () {
       expect(populate({"fragment": ""}).containsKey("fragment"), isFalse);
@@ -693,6 +876,17 @@ void main() {
       expect(ProfileParser.protocol('anytls://pass@1.2.3.4:443'), 'Anytls');
       expect(ProfileParser.protocol('naive+https://u:p@1.2.3.4:443'), 'Naive');
       expect(ProfileParser.protocol('socks://u:p@1.2.3.4:1080'), 'SOCKS');
+    });
+
+    test('an OpenVPN profile, as a file or a link', () {
+      expect(
+        ProfileParser.protocol(
+          'client\ndev tun\nremote vpn.example.com 1194\n<ca>\n-----BEGIN CERTIFICATE-----\n</ca>',
+        ),
+        'OpenVPN',
+      );
+      expect(ProfileParser.protocol('ovpn://Y2xpZW50'), 'OpenVPN');
+      expect(ProfileParser.protocol('ovpn://Y2xpZW50#Office'), 'Office');
     });
 
     test('other link schemes prefer the link name', () {

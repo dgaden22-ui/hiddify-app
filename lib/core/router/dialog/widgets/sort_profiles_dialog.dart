@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/model/constants.dart';
 import 'package:hiddify/features/profile/model/profile_sort_enum.dart';
 import 'package:hiddify/features/profile/overview/profiles_notifier.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 class SortProfilesDialog extends HookConsumerWidget {
   const SortProfilesDialog({super.key});
@@ -23,13 +23,14 @@ class SortProfilesDialog extends HookConsumerWidget {
             children: [
               ...ProfilesSort.values.map((e) {
                 final selected = sort.by == e;
+                final direction = e.directionLabel(t, sort.mode);
 
                 return ListTile(
                   dense: true,
                   title: Text(e.present(t)),
-                  subtitle: selected
+                  subtitle: selected && direction != null
                       ? Text(
-                          e.directionLabel(t, sort.mode),
+                          direction,
                           style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary),
                         )
                       : null,

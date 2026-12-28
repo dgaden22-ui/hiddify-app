@@ -3,8 +3,12 @@
 
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "win32_window.h"
 
@@ -23,11 +27,42 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  void RegisterDesktopStatusChannel();
+  // com.hiddify.app/opened_files: Dart takes the files opened with the app (opened_files.h).
+  void RegisterOpenedFilesChannel();
+  // status: "none" | "ok" | "error"
+  void SetTaskbarStatusOverlay(const std::string& status);
+  // Windows ends the session, or a setup closes the app through the Restart Manager.
+  void EndSession(HWND hwnd);
+
+  // Tells Dart the session ends ("endSession"), so the app exits as from the tray's Exit.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> session_channel_;
+  bool ending_session_ = false;
+
+  // Tells Dart ("opened") that another file was opened with the app while it runs.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> opened_files_channel_;
+  // Global hotkeys (channel "com.hiddify.app/hotkeys"): Dart sends them all with "setHotkeys",
+  // replacing the previous ones, and is told "pressed" with the id on WM_HOTKEY.
+  void RegisterHotkeysChannel();
+  // Registers |hotkeys| (a list of {id, key, modifiers}); returns the ids that failed.
+  flutter::EncodableList SetHotkeys(const flutter::EncodableList& hotkeys);
+  void UnregisterHotkeys();
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> hotkeys_channel_;
+  std::vector<int> registered_hotkeys_;
+  // The hotkeys Dart last sent: registered again when the keyboard layout changes, since a
+  // letter or digit maps to the virtual key the layout gives its physical key.
+  flutter::EncodableList hotkeys_;
+
   // The project to run.
   flutter::DartProject project_;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  HICON overlay_icon_ok_ = nullptr;
+  HICON overlay_icon_error_ = nullptr;
+  std::string overlay_status_ = "none";
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
+

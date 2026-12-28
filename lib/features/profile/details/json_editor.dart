@@ -5,13 +5,13 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:ui';
 
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:material_ui/material_ui.dart';
 
 const _space = 18.0;
-const _textStyle = TextStyle(fontSize: 16);
+const _codeFont = 'monospace';
+const _textStyle = TextStyle(fontFamily: _codeFont, fontSize: 16);
 const _options = Icon(Icons.more_horiz, size: 16);
 const _expandIconWidth = 10.0;
 const _rowHeight = 30.0;
@@ -19,8 +19,15 @@ const _popupMenuHeight = 30.0;
 const _popupMenuItemPadding = 20.0;
 const _textSpacer = SizedBox(width: 5);
 const _newKey = "new_key_added";
-const _downArrow = SizedBox(width: _expandIconWidth, child: Icon(FontAwesomeIcons.caretDown, size: 14));
-const _rightArrow = SizedBox(width: _expandIconWidth, child: Icon(FontAwesomeIcons.caretRight, size: 14));
+// the glyph's triangle is about 10 px wide at size 24, so it overflows the empty sides of its box
+const _downArrow = SizedBox(
+  width: _expandIconWidth,
+  child: OverflowBox(maxWidth: 24, child: Icon(Icons.arrow_drop_down_rounded, size: 24)),
+);
+const _rightArrow = SizedBox(
+  width: _expandIconWidth,
+  child: OverflowBox(maxWidth: 24, child: Icon(Icons.arrow_right_rounded, size: 24)),
+);
 const _newDataValue = {"string": "", "bool": false, "num": 0};
 bool _enableMoreOptions = true;
 bool _enableKeyEdit = true;
@@ -77,6 +84,21 @@ const Map<String, Map<String, dynamic>> protocolSchemaValues = {
     "publicKey": "publickey",
     "resolvers": ["8.8.8.8:53", "8.8.4.4:53"],
     "tunnel_per_resolver": 4,
+  },
+  "masterdns": {
+    "type": "masterdns",
+    "tag": "masterdns-out",
+    "domains": ["v.example.com"],
+    "resolvers": ["8.8.8.8", "1.1.1.1"],
+    "encryption": "xor",
+    "key": "",
+  },
+  "soar": {
+    "type": "soar",
+    "tag": "soar-out",
+    "domain": "t.example.com",
+    "public_key": "",
+    "resolvers": ["auto"],
   },
   "vless": {
     "type": "vless",
@@ -199,6 +221,31 @@ const Map<String, Map<String, dynamic>> protocolSchemaValues = {
     "heartbeat": "10s",
     "tls": {"enabled": true},
   },
+  "juicity": {
+    "type": "juicity",
+    "tag": "juicity-out",
+    "server": "127.0.0.1",
+    "server_port": 443,
+    "uuid": "2DD61D93-75D8-4DA4-AC0E-6AECE7EAC365",
+    "password": "hello",
+    "congestion_control": "bbr",
+    "pinned_certchain_sha256": "",
+    "underlay": false,
+    "tls": {"enabled": true, "server_name": "example.com"},
+  },
+  "shadowquic": {
+    "type": "shadowquic",
+    "tag": "shadowquic-out",
+    "server": "127.0.0.1",
+    "server_port": 443,
+    "username": "user",
+    "password": "hello",
+    "server_name": "www.example.com",
+    "alpn": ["h3"],
+    "congestion_control": "bbr",
+    "udp_over_stream": false,
+    "zero_rtt_handshake": false,
+  },
   "ssh": {
     "type": "ssh",
     "tag": "ssh-out",
@@ -219,14 +266,16 @@ const Map<String, Map<String, Map<String, dynamic>>> exampleSchemaValues = {
     },
   },
   "config.outbounds.tls": {
-    "fragment": {
-      "tls_fragment": {"enabled": true, "size": "1-10", "sleep": "1-10"},
-    },
+    "fragment": {"fragment": true},
     "utls": {
       "utls": {"enabled": true, "fingerprint": "chrome"},
     },
   },
   "config.outbounds": {
+    "tls fragment (dialer)": {
+      "tcp_fast_open": false,
+      "tls_fragment": {"enabled": true, "size": "1-10", "sleep": "1-10"},
+    },
     "multiplex": {
       "multiplex": {
         "enabled": true,
@@ -258,7 +307,7 @@ const Map<String, Map<String, Map<String, dynamic>>> exampleSchemaValues = {
         "alpn": [],
         "min_version": "",
         "max_version": "",
-        "tls_fragment": {"enabled": false, "size": "1-10", "sleep": "1-10"},
+        "fragment": false,
       },
     },
     "websocket": {
@@ -340,6 +389,8 @@ const Map<String, List<String>> possibleValues = {
   "config.outbounds.type": <String>[
     "vless",
     "dnstt",
+    "masterdns",
+    "soar",
     "vmess",
     "trojan",
     "xray",
@@ -348,6 +399,8 @@ const Map<String, List<String>> possibleValues = {
     "hysteria",
     "hysteria2",
     "tuic",
+    "juicity",
+    "shadowquic",
     "ssh",
     "shadowtls",
     "custom",
@@ -772,7 +825,7 @@ class _JsonEditorState extends State<JsonEditor> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(_editor.name, style: _textStyle),
+                              Text(_editor.name, style: const TextStyle(fontSize: 16)),
                               const Icon(Icons.arrow_drop_down, size: 20),
                             ],
                           ),
@@ -1323,7 +1376,10 @@ class _ReplaceTextWithFieldState extends State<_ReplaceTextWithField> {
                 });
               },
               items: options.map<DropdownMenuItem<String>>((String value) {
-                return DropdownMenuItem<String>(value: value, child: Text(value));
+                return DropdownMenuItem<String>(
+                  value: value,
+                  child: Text(value, style: _textStyle),
+                );
               }).toList(),
             ),
           ),
@@ -1439,7 +1495,7 @@ class _Options<T> extends StatelessWidget {
                     children: [
                       const Icon(Icons.data_object),
                       const SizedBox(width: 10),
-                      Text(key, style: const TextStyle(fontSize: 14)),
+                      Text(key, style: const TextStyle(fontFamily: _codeFont, fontSize: 14)),
                     ],
                   ),
                 ),
@@ -1459,7 +1515,7 @@ class _Options<T> extends StatelessWidget {
                         children: [
                           const Icon(Icons.data_object),
                           const SizedBox(width: 10),
-                          Text(key2, style: const TextStyle(fontSize: 14)),
+                          Text(key2, style: const TextStyle(fontFamily: _codeFont, fontSize: 14)),
                         ],
                       ),
                     ),
@@ -1601,7 +1657,7 @@ class _SearchField extends StatelessWidget {
             autocorrect: false,
             autofocus: true,
             cursorWidth: 1,
-            // style: _textStyle,
+            style: const TextStyle(fontFamily: _codeFont),
             cursorHeight: 12,
             decoration: InputDecoration(
               hintText: "Search",

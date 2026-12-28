@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/directories/directories_provider.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/model/directories.dart';
@@ -14,6 +14,7 @@ import 'package:hiddify/features/settings/data/config_option_repository.dart';
 import 'package:hiddify/features/settings/overview/sections/routing_options_page.dart';
 import 'package:hiddify/hiddifycore/generated/v2/config/route_rule.pb.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// The rules file lives in [dir], as in the app's base directory.
@@ -102,7 +103,12 @@ void main() {
     fail('the list was not saved after the region change');
   }
 
-  const defaults = ['builtin:bypassLan on', 'builtin:blockAds off', 'builtin:bypassRegion on'];
+  const defaults = [
+    'builtin:bypassLan on',
+    'builtin:systemDirect off',
+    'builtin:blockAds off',
+    'builtin:bypassRegion on',
+  ];
 
   group('a new list', () {
     test('holds the built-in rules in their default order and state', () async {
@@ -113,7 +119,7 @@ void main() {
 
     test('leaves the region rule out while the region is Other', () async {
       final container = await open(region: Region.other);
-      expect(current(container), ['builtin:bypassLan on', 'builtin:blockAds off']);
+      expect(current(container), ['builtin:bypassLan on', 'builtin:systemDirect off', 'builtin:blockAds off']);
     });
   });
 
@@ -124,6 +130,7 @@ void main() {
         builtin(BuiltinRule.bypassRegion, enabled: false),
         builtin(BuiltinRule.bypassLan, enabled: false),
         custom('b', enabled: false),
+        builtin(BuiltinRule.systemDirect, enabled: false),
         builtin(BuiltinRule.blockAds, enabled: true),
       ]);
       final container = await open();
@@ -132,6 +139,7 @@ void main() {
         'builtin:bypassRegion off',
         'builtin:bypassLan off',
         'b off',
+        'builtin:systemDirect off',
         'builtin:blockAds on',
       ]);
     });
@@ -139,6 +147,8 @@ void main() {
     test("takes each built-in rule's content from the app", () async {
       save([
         Rule(name: 'builtin:bypassLan', enabled: true, outbound: Outbound.proxy, ipCidrs: ['1.2.3.4/32']),
+        // saved under the name the rule had when it only held Apple's services
+        Rule(name: 'builtin:appleDirect', outbound: Outbound.block, domainSuffixes: ['example.com']),
         Rule(name: 'builtin:blockAds', enabled: true, outbound: Outbound.direct, domains: ['example.com']),
         Rule(name: 'builtin:bypassRegion', outbound: Outbound.block, ruleSets: ['https://example.com/x.srs']),
       ]);
@@ -149,13 +159,24 @@ void main() {
           ..listOrder = rule.listOrder;
         expect(rule, expected, reason: rule.name);
       }
-      expect(current(container), ['builtin:bypassLan on', 'builtin:blockAds on', 'builtin:bypassRegion off']);
+      expect(current(container), [
+        'builtin:bypassLan on',
+        'builtin:systemDirect off',
+        'builtin:blockAds on',
+        'builtin:bypassRegion off',
+      ]);
     });
 
     test('gets the built-in rules it lacks first, in their default state', () async {
       save([custom('a'), builtin(BuiltinRule.blockAds, enabled: true)]);
       final container = await open();
-      expect(current(container), ['builtin:bypassLan on', 'builtin:bypassRegion on', 'a on', 'builtin:blockAds on']);
+      expect(current(container), [
+        'builtin:bypassLan on',
+        'builtin:systemDirect off',
+        'builtin:bypassRegion on',
+        'a on',
+        'builtin:blockAds on',
+      ]);
     });
 
     test('keeps a built-in rule saved twice once, at its first place', () async {
@@ -165,9 +186,44 @@ void main() {
         builtin(BuiltinRule.blockAds, enabled: false),
         builtin(BuiltinRule.bypassLan, enabled: true),
         builtin(BuiltinRule.bypassRegion, enabled: true),
+        builtin(BuiltinRule.systemDirect, enabled: true),
       ]);
       final container = await open();
-      expect(current(container), ['builtin:blockAds on', 'a on', 'builtin:bypassLan on', 'builtin:bypassRegion on']);
+      expect(current(container), [
+        'builtin:blockAds on',
+        'a on',
+        'builtin:bypassLan on',
+        'builtin:bypassRegion on',
+        'builtin:systemDirect on',
+      ]);
+    });
+
+    test("keeps the Apple services rule's switch only where the rule still holds Apple's services", () async {
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final expected = {
+        TargetPlatform.iOS: 'builtin:systemDirect on',
+        TargetPlatform.macOS: 'builtin:systemDirect on',
+        TargetPlatform.android: 'builtin:systemDirect off',
+        TargetPlatform.windows: 'builtin:systemDirect off',
+        TargetPlatform.linux: 'builtin:systemDirect off',
+      };
+      for (final MapEntry(key: platform, value: systemDirect) in expected.entries) {
+        debugDefaultTargetPlatformOverride = platform;
+        // saved by v5.5, where the rule held only Apple's services and was on by default on every platform
+        save([
+          Rule(name: 'builtin:bypassLan', enabled: true),
+          Rule(name: 'builtin:appleDirect', enabled: true),
+          Rule(name: 'builtin:blockAds', enabled: false),
+          Rule(name: 'builtin:bypassRegion', enabled: true),
+        ]);
+        final container = await open();
+        expect(current(container), [
+          'builtin:bypassLan on',
+          systemDirect,
+          'builtin:blockAds off',
+          'builtin:bypassRegion on',
+        ], reason: platform.name);
+      }
     });
 
     test('drops the region rule while the region is Other', () async {
@@ -176,9 +232,10 @@ void main() {
         builtin(BuiltinRule.bypassRegion, enabled: true),
         builtin(BuiltinRule.bypassLan, enabled: true),
         builtin(BuiltinRule.blockAds, enabled: false),
+        builtin(BuiltinRule.systemDirect, enabled: true),
       ]);
       final container = await open(region: Region.other);
-      expect(current(container), ['a on', 'builtin:bypassLan on', 'builtin:blockAds off']);
+      expect(current(container), ['a on', 'builtin:bypassLan on', 'builtin:blockAds off', 'builtin:systemDirect on']);
     });
   });
 
@@ -189,6 +246,7 @@ void main() {
         builtin(BuiltinRule.bypassRegion, enabled: false),
         builtin(BuiltinRule.bypassLan, enabled: true),
         builtin(BuiltinRule.blockAds, enabled: false),
+        builtin(BuiltinRule.systemDirect, enabled: true),
       ]);
       return open();
     }
@@ -197,16 +255,28 @@ void main() {
       final container = await openSaved();
 
       await changeRegion(container, Region.other);
-      expect(current(container), ['a on', 'builtin:bypassLan on', 'builtin:blockAds off']);
+      expect(current(container), ['a on', 'builtin:bypassLan on', 'builtin:blockAds off', 'builtin:systemDirect on']);
 
       await changeRegion(container, Region.cn);
-      expect(current(container), ['builtin:bypassRegion on', 'a on', 'builtin:bypassLan on', 'builtin:blockAds off']);
+      expect(current(container), [
+        'builtin:bypassRegion on',
+        'a on',
+        'builtin:bypassLan on',
+        'builtin:blockAds off',
+        'builtin:systemDirect on',
+      ]);
     });
 
     test("between regions keeps the region rule's place and switch", () async {
       final container = await openSaved();
       await changeRegion(container, Region.cn);
-      expect(current(container), ['a on', 'builtin:bypassRegion off', 'builtin:bypassLan on', 'builtin:blockAds off']);
+      expect(current(container), [
+        'a on',
+        'builtin:bypassRegion off',
+        'builtin:bypassLan on',
+        'builtin:blockAds off',
+        'builtin:systemDirect on',
+      ]);
     });
 
     test('on a list never saved keeps the default order', () async {
@@ -229,12 +299,28 @@ void main() {
     test("switches and moves a built-in rule, and the list keeps it", () async {
       final container = await open();
       final notifier = container.read(rulesNotifierProvider.notifier);
-      await notifier.updateEnabled(true, 1);
-      await notifier.reorder(1, 0);
-      final expected = ['builtin:blockAds on', 'builtin:bypassLan on', 'builtin:bypassRegion on'];
+      await notifier.updateEnabled(true, 2);
+      await notifier.reorder(2, 0);
+      final expected = [
+        'builtin:blockAds on',
+        'builtin:bypassLan on',
+        'builtin:systemDirect off',
+        'builtin:bypassRegion on',
+      ];
       expect(current(container), expected);
 
       expect(current(await open()), expected);
+    });
+
+    test('duplicates a built-in rule as an editable rule named as the list shows it', () async {
+      final container = await open();
+      final t = await container.read(translationsProvider.future);
+      final name = BuiltinRule.blockAds.present(t, Region.ir);
+      final order = await container.read(rulesNotifierProvider.notifier).duplicateRule(2, builtinName: name);
+      expect(order, 3);
+      final copy = container.read(rulesNotifierProvider)[3];
+      expect(copy.name, name);
+      expect(BuiltinRule.of(copy), isNull);
     });
 
     test('resets to the default list', () async {
@@ -267,7 +353,13 @@ void main() {
       await container
           .read(rulesNotifierProvider.notifier)
           .importRules(base64.encode(utf8.encode(jsonEncode(imported.writeToJson()))));
-      expect(current(container), ['builtin:bypassLan on', 'builtin:bypassRegion on', 'a on', 'builtin:blockAds on']);
+      expect(current(container), [
+        'builtin:bypassLan on',
+        'builtin:systemDirect off',
+        'builtin:bypassRegion on',
+        'a on',
+        'builtin:blockAds on',
+      ]);
       final blockAds = container.read(rulesNotifierProvider).last;
       expect(blockAds.outbound, Outbound.block);
       expect(blockAds.ruleSets, BuiltinRule.blockAds.rule.ruleSets);
@@ -276,6 +368,8 @@ void main() {
   });
 
   test('the core gets each built-in rule in the shape it reads', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final container = await open();
     final json = RouteRule(rules: container.read(rulesNotifierProvider)).toProto3Json()! as Map<String, dynamic>;
     const geo = 'https://raw.githubusercontent.com/hiddify/hiddify-geo/rule-set';
@@ -304,6 +398,26 @@ void main() {
         {
           'list_order': 1,
           'enabled': false,
+          'name': 'builtin:systemDirect',
+          'outbound': 'direct',
+          'rule_set': ['https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-apple.srs'],
+          'domain_suffix': [
+            'apple.com',
+            'icloud.com',
+            'icloud-content.com',
+            'apple-dns.net',
+            'cdn-apple.com',
+            'mzstatic.com',
+            'aaplimg.com',
+            'itunes.com',
+            'apple-cloudkit.com',
+            'apple-mapkit.com',
+            'testflight.apple.com',
+          ],
+        },
+        {
+          'list_order': 2,
+          'enabled': false,
           'name': 'builtin:blockAds',
           'outbound': 'block',
           'rule_set': [
@@ -316,7 +430,7 @@ void main() {
           ],
         },
         {
-          'list_order': 2,
+          'list_order': 3,
           'enabled': true,
           'name': 'builtin:bypassRegion',
           'outbound': 'direct',
@@ -326,41 +440,98 @@ void main() {
     });
   });
 
+  test("the system's services rule follows the platform", () async {
+    final t = await AppLocale.en.build();
+    const geosite = 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set';
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final expected = {
+      TargetPlatform.iOS: ('Apple services', ['$geosite/geosite-apple.srs']),
+      TargetPlatform.macOS: ('Apple services', ['$geosite/geosite-apple.srs']),
+      TargetPlatform.windows: ('Microsoft services', ['$geosite/geosite-microsoft.srs']),
+      TargetPlatform.android: ('Android services', ['$geosite/geosite-android.srs', '$geosite/geosite-googlefcm.srs']),
+      TargetPlatform.linux: (
+        'Linux updates',
+        [
+          '$geosite/geosite-ubuntu.srs',
+          '$geosite/geosite-debian.srs',
+          '$geosite/geosite-fedora.srs',
+          '$geosite/geosite-archlinux.srs',
+        ],
+      ),
+    };
+    for (final MapEntry(key: platform, value: (name, ruleSets)) in expected.entries) {
+      debugDefaultTargetPlatformOverride = platform;
+      final rule = BuiltinRule.systemDirect.rule;
+      expect(BuiltinRule.systemDirect.present(t, Region.ir), name, reason: platform.name);
+      expect(rule.name, 'builtin:systemDirect', reason: platform.name);
+      expect(rule.outbound, Outbound.direct, reason: platform.name);
+      expect(rule.ruleSets, ruleSets, reason: platform.name);
+      expect(rule.domainSuffixes, isNotEmpty, reason: platform.name);
+    }
+  });
+
   group('the routing page', () {
     Future<ProviderContainer> show(WidgetTester tester) async {
+      // tall enough for every rule, so none is left unbuilt below the fold
+      tester.view.physicalSize = const Size(1000, 3000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       final container = (await tester.runAsync(open))!;
+      final router = GoRouter(
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (context, state) => const RoutingOptionsPage(routeRule: null),
+            routes: [
+              GoRoute(
+                path: 'rule/:orderId',
+                name: 'rule',
+                builder: (context, state) => Text('rule page ${state.pathParameters['orderId']}'),
+              ),
+            ],
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(home: RoutingOptionsPage(routeRule: null)),
+          child: MaterialApp.router(routerConfig: router),
         ),
       );
       await tester.pumpAndSettle();
       return container;
     }
 
+    final lock = find.byIcon(Icons.lock_outline_rounded);
+
     testWidgets('marks each built-in rule and names the region rule after the region', (tester) async {
       await show(tester);
-      expect(find.text('Built-in'), findsNWidgets(3));
-      expect(find.byIcon(Icons.lock_outline_rounded), findsNWidgets(3));
+      expect(lock, findsNWidgets(4));
       expect(find.text('Bypass LAN'), findsOneWidget);
-      expect(find.text('Block ads and malware'), findsOneWidget);
-      expect(find.text('Bypass sites in Iran'), findsOneWidget);
+      expect(find.text('Android services'), findsOneWidget);
+      expect(find.text('Ads and malware'), findsOneWidget);
+      expect(find.text('Sites in Iran'), findsOneWidget);
     });
 
-    testWidgets('opens nothing on a tap or long press of a built-in rule', (tester) async {
+    testWidgets('opens a built-in rule on a tap, to be read', (tester) async {
       await show(tester);
-      // without a router, an edit page or a delete dialog would throw
-      await tester.tap(find.text('Bypass LAN'));
-      await tester.longPress(find.text('Block ads and malware'));
+      await tester.tap(find.text('Ads and malware'));
       await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('rule page 2'), findsOneWidget);
+    });
+
+    testWidgets('offers to duplicate a built-in rule on a long press, not to delete it', (tester) async {
+      await show(tester);
+      await tester.longPress(find.text('Bypass LAN'));
+      await tester.pumpAndSettle();
+      expect(find.text('Duplicate rule'), findsOneWidget);
+      expect(find.text('Delete rule'), findsNothing);
     });
 
     testWidgets("switches a built-in rule from its row's switch", (tester) async {
       final container = await show(tester);
-      final row = find.ancestor(of: find.text('Bypass sites in Iran'), matching: find.byType(ListTile));
+      final row = find.ancestor(of: find.text('Sites in Iran'), matching: find.byType(ListTile));
       await tester.tap(find.descendant(of: row, matching: find.byType(Switch)));
       await tester.pumpAndSettle();
       expect(container.read(rulesNotifierProvider).last.enabled, isFalse);
@@ -373,15 +544,15 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Other').last);
       await tester.pumpAndSettle();
-      expect(find.textContaining('Bypass sites in'), findsNothing);
-      expect(find.text('Built-in'), findsNWidgets(2));
+      expect(find.textContaining('Sites in'), findsNothing);
+      expect(lock, findsNWidgets(3));
 
       await tester.tap(find.text('Region'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('China').last);
       await tester.pumpAndSettle();
-      expect(find.text('Bypass sites in China'), findsOneWidget);
-      expect(find.text('Built-in'), findsNWidgets(3));
+      expect(find.text('Sites in China'), findsOneWidget);
+      expect(lock, findsNWidgets(4));
     });
   });
 }

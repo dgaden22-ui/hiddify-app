@@ -59,19 +59,35 @@ else
 	TARGET=lib/main.dart
 endif
 
-BUILD_ARGS=--dart-define sentry_dsn=$(SENTRY_DSN)
-DISTRIBUTOR_ARGS=--skip-clean --build-target $(TARGET) --build-dart-define sentry_dsn=$(SENTRY_DSN)
+# the app's commit, 7 characters as git abbreviates it, for the diagnostics report (app_diagnostics.dart)
+APP_COMMIT:=$(shell git rev-parse --short=7 HEAD 2>/dev/null)
+# when the commit was made, shown next to the hash on the About page; no space and no quotes: a
+# recipe with either makes GNU make on Windows run fastforge through sh, which cannot find fastforge.bat
+APP_COMMIT_DATE:=$(shell git log -1 --format=%cd --date=format:%Y/%m/%d_%H:%M HEAD 2>/dev/null)
+BUILD_ARGS=--dart-define sentry_dsn=$(SENTRY_DSN) --dart-define commit=$(APP_COMMIT) --dart-define commit_date=$(APP_COMMIT_DATE)
+DISTRIBUTOR_ARGS=--skip-clean --build-target $(TARGET) --build-dart-define sentry_dsn=$(SENTRY_DSN) --build-dart-define commit=$(APP_COMMIT) --build-dart-define commit_date=$(APP_COMMIT_DATE)
 
 
 
 get:	
 	flutter pub get
 
+# CI generates the code once (job `codegen` of .github/workflows/build.yml) and gives the result
+# to every build, which then runs with SKIP_CODEGEN=1.
+ifeq ($(SKIP_CODEGEN),1)
+gen translate:
+	@echo "$@ skipped: the generated code is already there (SKIP_CODEGEN=1)"
+else
 gen:
-	dart run build_runner build --delete-conflicting-outputs
+	dart run build_runner build
 
 translate:
 	dart run slang
+endif
+
+# the config editor's schema and field docs, from hiddify-core/hiddify-sing-box/docs
+config-editor-assets:
+	python3 tool/config_editor/gen_config_editor_assets.py -q
 
 
 
@@ -83,7 +99,7 @@ prepare:
 	@echo    make macos-prepare
 	@echo    make ios-prepare
 
-common-prepare:  get gen translate
+common-prepare:  get translate gen
 windows-prepare: common-prepare windows-libs
 	
 ios-prepare: common-prepare ios-libs 
@@ -144,6 +160,7 @@ macos-install-deps:
 	brew install create-dmg tree 
 	npm install -g appdmg
 	dart pub global activate fastforge
+macos-appstore-install-deps: macos-install-deps
 
 ios-install-deps: 
 	if [ "$(flutter)" = "true" ]; then \
@@ -270,7 +287,7 @@ android-apk-release:
 	  --skip-clean \
 	  --build-target=$(TARGET) \
 	  --build-target-platform=android-arm,android-arm64,android-x64 \
-	  --build-dart-define=sentry_dsn=$(SENTRY_DSN)
+	  --build-dart-define=sentry_dsn=$(SENTRY_DSN) --build-dart-define=commit=$(APP_COMMIT) --build-dart-define=commit_date=$(APP_COMMIT_DATE)
 	ls -R build/app/outputs
 
 android-aab-release:
@@ -279,12 +296,28 @@ android-aab-release:
 	  --targets aab \
 	  --skip-clean \
 	  --build-target=$(TARGET) \
-	  --build-dart-define=sentry_dsn=$(SENTRY_DSN) \
+	  --build-dart-define=sentry_dsn=$(SENTRY_DSN) --build-dart-define=commit=$(APP_COMMIT) --build-dart-define=commit_date=$(APP_COMMIT_DATE) \
 	  --build-dart-define=release=google-play
+
+# fastforge runs `flutter build windows` itself before packing, which re-copies fresh
+# (unsigned) plugin DLLs over the signed Release tree. The pre-package hook signs the
+# tree again right before Inno Setup / msix read it, so every PE inside Setup.exe, the
+# MSIX and the portable zip carries a signature. WINDOWS_SIGN_BACKEND is exported by
+# windows/scripts/configure_windows_signing.ps1 (CI only; local builds stay unsigned).
+ifneq ($(WINDOWS_SIGN_BACKEND),)
+WINDOWS_PACKAGE_HOOK=--hook-pre=windows/scripts/sign_release_tree.sh
+endif
 
 # DgadenVPN: the MSIX (Microsoft Store) package needs a signing certificate, so it is
 # left out; run `make windows-msix-release` separately once windows/sign.pfx exists.
 windows-release: windows-zip-release windows-exe-release
+
+windows-validate:
+	flutter build windows --release --target $(TARGET) $(BUILD_ARGS)
+
+# The portable zip unpacks to DgadenVPN\DgadenVPN.exe (windows/launcher) and DgadenVPN\app\ (the
+# Release tree); the app keeps its data in DgadenVPN\data, so a new release replaces only app\.
+WINDOWS_PORTABLE_LAUNCHER=build/windows/x64/launcher/Release/HiddifyPortableLauncher.exe
 
 windows-zip-release:
 	fastforge package \
@@ -292,19 +325,23 @@ windows-zip-release:
 	  --targets zip \
 	  --skip-clean \
 	  --build-target=$(TARGET) \
-	  --build-dart-define=sentry_dsn=$(SENTRY_DSN) \
-	  --build-dart-define=portable=true
+	  --build-dart-define=sentry_dsn=$(SENTRY_DSN) --build-dart-define=commit=$(APP_COMMIT) --build-dart-define=commit_date=$(APP_COMMIT_DATE) \
+	  --build-dart-define=portable=true \
+	  $(WINDOWS_PACKAGE_HOOK)
 # 	repacking needs Windows' own tar.exe: GNU tar from Git Bash ignores -a for .zip and writes a plain tar
-	@FULL_PATH=$$(ls dist/*/*.zip | head -n 1); \
+	@LAUNCHER="$$(pwd)/$(WINDOWS_PORTABLE_LAUNCHER)"; \
+	test -f "$$LAUNCHER" || { echo "missing $(WINDOWS_PORTABLE_LAUNCHER)"; exit 1; }; \
+	FULL_PATH=$$(ls dist/*/*.zip | head -n 1); \
 	ZIP_DIR=$$(dirname "$$FULL_PATH"); \
 	ZIP_FILE=$$(basename "$$FULL_PATH"); \
 	FILE_NAME=$${ZIP_FILE%.*}; \
 	$(YELLOW)Post-processing Windows portable$(DONE); \
 	cd "$$ZIP_DIR"; \
 	$(BLUE)Extracting and Repacking...$(DONE); \
-	mkdir -p DgadenVPN; \
-	unzip -q "$$ZIP_FILE" -d DgadenVPN/; \
+	mkdir -p DgadenVPN/app; \
+	unzip -q "$$ZIP_FILE" -d DgadenVPN/app/; \
 	rm "$$ZIP_FILE"; \
+	cp "$$LAUNCHER" DgadenVPN/DgadenVPN.exe; \
 	if command -v 7z > /dev/null 2>&1; then \
 	  7z a -tzip -bso0 -bsp0 "$$FILE_NAME.zip" DgadenVPN; \
 	else \
@@ -319,7 +356,8 @@ windows-exe-release:
 	  --targets exe \
 	  --skip-clean \
 	  --build-target=$(TARGET) \
-	  --build-dart-define=sentry_dsn=$(SENTRY_DSN)
+	  --build-dart-define=sentry_dsn=$(SENTRY_DSN) --build-dart-define=commit=$(APP_COMMIT) --build-dart-define=commit_date=$(APP_COMMIT_DATE) \
+	  $(WINDOWS_PACKAGE_HOOK)
 
 windows-msix-release:
 	fastforge package \
@@ -327,9 +365,10 @@ windows-msix-release:
 	  --targets msix \
 	  --skip-clean \
 	  --build-target=$(TARGET) \
-	  --build-dart-define=sentry_dsn=$(SENTRY_DSN)
+	  --build-dart-define=sentry_dsn=$(SENTRY_DSN) --build-dart-define=commit=$(APP_COMMIT) --build-dart-define=commit_date=$(APP_COMMIT_DATE) \
+	  $(WINDOWS_PACKAGE_HOOK)
 
-linux-release: linux-deb-release linux-appimage-release
+linux-release: linux-deb-release linux-rpm-release linux-appimage-release
 
 linux-amd64-release: linux-release
 linux-arm64-release: linux-release
@@ -343,7 +382,22 @@ linux-deb-release:
 	--targets deb \
 	--skip-clean \
 	--build-target=$(TARGET) \
-	--build-dart-define=sentry_dsn=$(SENTRY_DSN)
+	--build-dart-define=sentry_dsn=$(SENTRY_DSN) --build-dart-define=commit=$(APP_COMMIT) --build-dart-define=commit_date=$(APP_COMMIT_DATE)
+
+# Fedora, RHEL, openSUSE. The bundle's libsentry links the build host's (Ubuntu's) libcurl, whose
+# symbols carry the CURL_OPENSSL_4 version that Fedora's libcurl lacks: rpmbuild would require it
+# and dnf refuse the package, though the library loads without it. So that requirement is left out
+# (rpmbuild reads ~/.rpmmacros). fastforge's spec needs rpm < 4.20 (ubuntu-22.04 has 4.17): newer
+# rpm runs %install from BUILD/<name>-build, where the spec's relative paths are not found.
+linux-rpm-release:
+	grep -qs 'CURL_OPENSSL_4' ~/.rpmmacros || \
+	  printf '%s\n' '%__requires_exclude ^libcurl\\.so\\.4\\(CURL_OPENSSL_4\\)' >> ~/.rpmmacros
+	fastforge package \
+	--platform linux \
+	--targets rpm \
+	--skip-clean \
+	--build-target=$(TARGET) \
+	--build-dart-define=sentry_dsn=$(SENTRY_DSN) --build-dart-define=commit=$(APP_COMMIT) --build-dart-define=commit_date=$(APP_COMMIT_DATE)
 
 
 # ==============================================================================
@@ -381,37 +435,10 @@ linux-appimage-release:
 	--targets appimage \
 	--skip-clean \
 	--build-target=$(TARGET) \
-	--build-dart-define=sentry_dsn=$(SENTRY_DSN)
-	@$(YELLOW)Post-processing AppImage$(DONE); \
-	$(BLUE)Extracting AppImage$(DONE); \
-	cd dist/* && ./*.AppImage --appimage-extract > /dev/null; \
-	$(BLUE)Replacing AppRun$(DONE); \
-	cp ../../linux/packaging/appimage/AppRun squashfs-root/AppRun; \
-	$(BLUE)Granting permissions$(DONE); \
-	chmod +x squashfs-root/AppRun; \
-	$(BLUE)Adding StartupWMClass to hiddify.desktop$(DONE); \
-	sed -i '/^\[Desktop Entry\]/a StartupWMClass=app.hiddify.com' "squashfs-root/hiddify.desktop"; \
-	$(BLUE)Removing old AppImage$(DONE); \
-	rm *.AppImage; \
-	$(BLUE)Deleting bundled libstdc++ to fix Arch Linux compatibility...$(DONE); \
-	find squashfs-root/usr/lib -name "libstdc++.so.6" -delete; \
-	$(BLUE)Rebuilding AppImage$(DONE); \
-	ARCH=x86_64 appimagetool --no-appstream squashfs-root Hiddify.AppImage > /dev/null; \
-	$(BLUE)Cleaning up squashfs$(DONE); \
-	rm -rf squashfs-root; \
-	$(YELLOW)Creating Portable Package$(DONE); \
-	PKG_DIR_NAME="hiddify-linux-appimage"; \
-	$(BLUE)Creating dir: $$PKG_DIR_NAME$(DONE); \
-	mkdir -p "$$PKG_DIR_NAME"; \
-	$(BLUE)Moving Hiddify.AppImage$(DONE); \
-	cp -p "Hiddify.AppImage" "$$PKG_DIR_NAME/Hiddify.AppImage"; \
-	$(BLUE)Creating Portable Home directory$(DONE); \
-	mkdir -p "$$PKG_DIR_NAME/Hiddify.AppImage.home"; \
-	$(BLUE)Compressing to .tar.gz$(DONE); \
-	tar -czf "$$PKG_DIR_NAME.tar.gz" -C . "$$PKG_DIR_NAME"; \
-	$(BLUE)Removing intermediate directory$(DONE); \
-	rm -rf "$$PKG_DIR_NAME"; \
-	$(GREEN)Successful$(DONE)
+	--build-dart-define=sentry_dsn=$(SENTRY_DSN) --build-dart-define=commit=$(APP_COMMIT) --build-dart-define=commit_date=$(APP_COMMIT_DATE)
+	@$(YELLOW)Post-processing AppImage$(DONE)
+	bash linux/packaging/appimage/repackage.sh dist
+	@$(GREEN)Successful$(DONE)
 
 DOCKER_IMAGE_NAME := hiddify-linux-builder
 DOCKER_FLUTTER_VOL := hiddify-flutter-sdk-cache
@@ -430,6 +457,8 @@ DOCKER_CMD := \
 	tar -cf - --exclude='build' --exclude='.dart_tool' --exclude='dist' --exclude='dist_docker' --exclude='android' --exclude='windows' --exclude='ios' --exclude='macos' --exclude='.git' -C /host . | tar -xf - -C /app; \
 	cd /app; \
 	make linux-flutter-sync; \
+	echo '** Re-activating fastforge for the synced Dart SDK...'; \
+	dart pub global activate fastforge > /dev/null; \
 	make linux-prepare; \
 	echo '** Building Release (linux-release)...'; \
 	make linux-release; \
@@ -463,50 +492,69 @@ linux-docker-release:
 
 	@$(GREEN)Successful. Output is in 'dist_docker' folder.$(DONE)
 
+# appdmg-bin: an hdiutil that detaches the dmg's volume reliably.
 macos-release:
-	fastforge package --platform macos --targets dmg,pkg $(DISTRIBUTOR_ARGS)
+	PATH="$(CURDIR)/macos/scripts/appdmg-bin:$$PATH" fastforge package --platform macos --targets dmg,pkg $(DISTRIBUTOR_ARGS)
 
 ios-release: #not tested
 	fastforge package --platform ios --targets ipa --build-export-options-plist  ios/exportOptions.plist $(DISTRIBUTOR_ARGS)
 
+ios-validate:
+	flutter build ios --release --no-codesign --target $(TARGET) $(BUILD_ARGS)
+
+ios-simulator-validate:
+	flutter build ios --simulator --debug --target $(TARGET) $(BUILD_ARGS)
+
 android-libs:
 	$(MKDIR) $(ANDROID_OUT) || echo Folder already exists. Skipping...
-	curl -L $(CORE_URL)/$(CORE_NAME)-android.tar.gz | tar xz -C $(ANDROID_OUT)/
+	curl -fL --retry 5 --retry-delay 5 --retry-all-errors $(CORE_URL)/$(CORE_NAME)-android.tar.gz | tar xz -C $(ANDROID_OUT)/
 
 android-apk-libs: android-libs
 android-aab-libs: android-libs
 
 windows-libs:
 	$(MKDIR) $(DESKTOP_OUT) || echo Folder already exists. Skipping...
-	curl -L $(CORE_URL)/$(CORE_NAME)-windows-amd64.tar.gz | tar xz -C $(DESKTOP_OUT)/
+	curl -fL --retry 5 --retry-delay 5 --retry-all-errors $(CORE_URL)/$(CORE_NAME)-windows-amd64.tar.gz | tar xz -C $(DESKTOP_OUT)/
 	ls $(DESKTOP_OUT) || dir $(DESKTOP_OUT)/
 	
 
 linux-amd64-libs:
 	mkdir -p $(DESKTOP_OUT)
-	curl -L $(CORE_URL)/$(CORE_NAME)-linux-amd64.tar.gz | tar xz -C $(DESKTOP_OUT)/
+	curl -fL --retry 5 --retry-delay 5 --retry-all-errors $(CORE_URL)/$(CORE_NAME)-linux-amd64.tar.gz | tar xz -C $(DESKTOP_OUT)/
 
 linux-arm64-libs:
 	mkdir -p $(DESKTOP_OUT)
-	curl -L $(CORE_URL)/$(CORE_NAME)-linux-arm64.tar.gz | tar xz -C $(DESKTOP_OUT)/
+	curl -fL --retry 5 --retry-delay 5 --retry-all-errors $(CORE_URL)/$(CORE_NAME)-linux-arm64.tar.gz | tar xz -C $(DESKTOP_OUT)/
 
 linux-amd64-musl-libs:
 	mkdir -p $(DESKTOP_OUT)
-	curl -L $(CORE_URL)/$(CORE_NAME)-linux-amd64-musl.tar.gz | tar xz -C $(DESKTOP_OUT)/
+	curl -fL --retry 5 --retry-delay 5 --retry-all-errors $(CORE_URL)/$(CORE_NAME)-linux-amd64-musl.tar.gz | tar xz -C $(DESKTOP_OUT)/
 
 linux-arm64-musl-libs:
 	mkdir -p $(DESKTOP_OUT)
-	curl -L $(CORE_URL)/$(CORE_NAME)-linux-arm64-musl.tar.gz | tar xz -C $(DESKTOP_OUT)/
+	curl -fL --retry 5 --retry-delay 5 --retry-all-errors $(CORE_URL)/$(CORE_NAME)-linux-arm64-musl.tar.gz | tar xz -C $(DESKTOP_OUT)/
 
 
 macos-libs:
-	mkdir -p  $(DESKTOP_OUT) 
-	curl -L $(CORE_URL)/$(CORE_NAME)-macos.tar.gz | tar xz -C $(DESKTOP_OUT)
+	mkdir -p $(DESKTOP_OUT) macos/Frameworks
+	curl -fL --retry 5 --retry-delay 5 --retry-all-errors $(CORE_URL)/$(CORE_NAME)-macos.tar.gz | tar xz -C $(DESKTOP_OUT)
+	# The tunnel library ships in the same tarball as a Swift package (built by hiddify-core `make macos`).
+	test -f $(DESKTOP_OUT)/HiddifyTunnelCore/Package.swift
+	rm -rf macos/Frameworks/HiddifyTunnelCore macos/Frameworks/HiddifyTunnelCore.xcframework
+	mv $(DESKTOP_OUT)/HiddifyTunnelCore macos/Frameworks/
+	touch macos/Frameworks/HiddifyTunnelCore/.downloaded
+	# The core helper (macos/scripts/embed-core-helper.sh) is built from the shared C launcher. CI
+	# does not check out the submodule, so take that file from the commit the app pins.
+	test -f hiddify-core/cmd/launcher/main.c || { \
+		mkdir -p hiddify-core/cmd/launcher && \
+		curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o hiddify-core/cmd/launcher/main.c \
+			https://raw.githubusercontent.com/hiddify/hiddify-core/$$(git rev-parse HEAD:hiddify-core)/cmd/launcher/main.c; }
 
-ios-libs: #not tested
+ios-libs:
 	mkdir -p $(IOS_OUT)
-	rm -rf $(IOS_OUT)/HiddifyCore.xcframework
-	curl -L $(CORE_URL)/$(CORE_NAME)-ios.tar.gz | tar xz -C "$(IOS_OUT)"
+	rm -rf $(IOS_OUT)/HiddifyCore $(IOS_OUT)/HiddifyCore.xcframework
+	curl -fL --retry 5 --retry-delay 5 --retry-all-errors $(CORE_URL)/$(CORE_NAME)-ios.tar.gz | tar xz -C "$(IOS_OUT)"
+	test -f $(IOS_OUT)/HiddifyCore/Package.swift
 
 get-geo-assets:
 	echo ""
@@ -516,8 +564,15 @@ get-geo-assets:
 build-headers:
 	make -C hiddify-core -f Makefile headers && mv $(BINDIR)/$(CORE_NAME)-headers.h $(BINDIR)/hiddify-core.h
 
+# sing-ffi finds the NDK only through ANDROID_NDK_HOME or ANDROID_HOME/ANDROID_SDK_ROOT (the newest
+# ndk/ there). Flutter keeps the SDK's path in android/local.properties (sdk.dir, escaped on
+# Windows) instead, so hand that on when neither is set.
+ANDROID_LOCAL_SDK=$(subst \\,\,$(subst \:,:,$(shell sed -n 's/^sdk\.dir=//p' android/local.properties 2>/dev/null)))
+ifeq ($(ANDROID_NDK_HOME)$(ANDROID_HOME)$(ANDROID_SDK_ROOT),)
+build-android-libs: export ANDROID_HOME=$(ANDROID_LOCAL_SDK)
+endif
 build-android-libs:
-	make -C hiddify-core -f Makefile android 
+	make -C hiddify-core -f Makefile android
 	mv $(BINDIR)/$(LIB_NAME).aar $(ANDROID_OUT)/
 
 build-windows-libs:
@@ -528,11 +583,42 @@ build-linux-libs:
 
 build-macos-libs:
 	make -C hiddify-core -f Makefile macos
+	test -f hiddify-core/bin/HiddifyTunnelCore/Package.swift
+	mkdir -p macos/Frameworks
+	rm -rf macos/Frameworks/HiddifyTunnelCore macos/Frameworks/HiddifyTunnelCore.xcframework
+	cp -R hiddify-core/bin/HiddifyTunnelCore macos/Frameworks/
 
-build-ios-libs: 
-	rm -rf $(IOS_OUT)/HiddifyCore.xcframework 
-	make -C hiddify-core -f Makefile ios  
-	mv $(BINDIR)/HiddifyCore.xcframework $(IOS_OUT)/HiddifyCore.xcframework
+# Native arch only (no lipo, no HiddifyTunnelCore package).
+build-lite-macos-libs:
+	make -C hiddify-core -f Makefile macos-lite
+
+# Runs Debug from /Applications, where macOS allows the VPN system extension.
+macos-run-dev:
+	bash macos/scripts/run-dev.sh
+
+# macOS releases built on this Mac; see macos/scripts/dist.sh.
+macos-dist-unsigned:
+	bash macos/scripts/dist.sh unsigned $(DISTRIBUTOR_ARGS)
+
+macos-dist-developer-id:
+	bash macos/scripts/dist.sh developer-id $(DISTRIBUTOR_ARGS)
+
+macos-dist-appstore:
+	bash macos/scripts/dist.sh app-store
+
+macos-appstore-upload:
+	bash macos/scripts/dist.sh app-store --upload
+
+# CI builds the Mac App Store pkg + dmg; MACOS_APPSTORE_ARGS=--upload sends the pkg to TestFlight.
+macos-appstore-prepare: macos-prepare
+
+macos-appstore-release:
+	bash macos/scripts/dist.sh app-store $(MACOS_APPSTORE_ARGS)
+
+build-ios-libs:
+	rm -rf $(IOS_OUT)/HiddifyCore $(IOS_OUT)/HiddifyCore.xcframework
+	make -C hiddify-core -f Makefile ios
+	mv $(BINDIR)/HiddifyCore $(IOS_OUT)/HiddifyCore
 
 release: # Create a new tag for release.
 	@CORE_VERSION=$(core.version) bash -c ".github/change_version.sh "
@@ -544,4 +630,4 @@ ios-temp-prepare:
 	flutter build ios-framework
 	cd ios
 	pod install
-	
+

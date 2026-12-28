@@ -23,6 +23,9 @@
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <!-- Installs the updates the app downloads (app_update). The Google Play build gets INTERNET here
+         instead, merged with the one above: it is updated by the store, and asks for nothing more. -->
+    <uses-permission android:name="${installPackagesPermission}" />
 
     <application
         android:name=".Application"
@@ -30,16 +33,26 @@
         android:icon="@mipmap/ic_launcher"
         android:label="DgadenVPN"
         android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
         android:networkSecurityConfig="@xml/network_security_config"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         tools:targetApi="31">
 
         <meta-data
             android:name="flutter_deeplinking_enabled"
             android:value="true" />
 
-        <meta-data
-            android:name="android.app.shortcuts"
-            android:resource="@xml/shortcuts" />
+        <!-- Hands a downloaded update to the system installer. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
 
         <activity
             android:name=".MainActivity"
@@ -50,6 +63,12 @@
             android:theme="@style/LaunchTheme"
             android:windowSoftInputMode="adjustResize">
 
+
+            <!-- Static shortcuts (connect, disconnect, toggle): the system reads them from the
+                 launcher activity, and automation apps list them as the app's actions. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
 
             <!-- Specifies an Android theme to apply to this Activity as soon as
                  the Android process has started. This theme is visible to the user
@@ -99,15 +118,116 @@
             android:exported="true"
             android:label="@string/quick_toggle"
             android:launchMode="singleTask"
-            android:taskAffinity="">
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.CREATE_SHORTCUT" />
             </intent-filter>
         </activity>
 
+        <!-- Takes a .ovpn, .conf or .zip file another app opens with Hiddify (OpenFileActivity.kt).
+             Only content:// (a file:// path is not readable without storage access). The MIME types
+             are what file managers and chats give these files: no system type exists for .conf or
+             .ovpn, so they come as text or as octet-stream. The user picks Hiddify in "Open with",
+             and may make it the default there. -->
+        <activity
+            android:name=".OpenFileActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="Hiddify"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/x-openvpn-profile" />
+                <data android:mimeType="application/openvpn-profile" />
+                <data android:mimeType="application/x-wireguard-profile" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- The home screen widget, in four sizes (HomeWidget.kt): 4x1, 2x2, 4x2 and 4x4. They
+             update only when the app or the VPN service tells them to. -->
+        <!-- 4x1 -->
+        <receiver
+            android:name=".widget.HiddifyWidgetBar"
+            android:exported="false"
+            android:label="Hiddify">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/hiddify_widget_bar" />
+        </receiver>
+        <!-- 2x2 -->
+        <receiver
+            android:name=".widget.HiddifyWidgetSmall"
+            android:exported="false"
+            android:label="Hiddify">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/hiddify_widget_small" />
+        </receiver>
+        <!-- 4x2: the name of the one widget before 6.1, kept for the widgets added then -->
+        <receiver
+            android:name=".widget.HiddifyWidgetProvider"
+            android:exported="false"
+            android:label="Hiddify">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/hiddify_widget_info" />
+        </receiver>
+        <!-- 4x4 -->
+        <receiver
+            android:name=".widget.HiddifyWidgetLarge"
+            android:exported="false"
+            android:label="Hiddify">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/hiddify_widget_large" />
+        </receiver>
+
+        <!-- a widget's settings (its buttons): the launcher opens it when the widget is added
+             and on "reconfigure"; it sets up only this app's widgets. It keeps itself through a
+             rotation: its views are made in code, and a new activity would forget what was picked -->
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@style/WidgetDialogTheme">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- the widget's profile picker, opened only by the widget's own button -->
+        <activity
+            android:name=".widget.WidgetProfileActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/WidgetDialogTheme" />
+
         <service
             android:name=".bg.TileService"
-            android:directBootAware="true"
             android:exported="true"
             android:icon="@drawable/ic_stat_logo"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
@@ -146,5 +266,11 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- OpenGL instead of Vulkan, until the Flutter in use has flutter/flutter#196902: with Vulkan,
+             closing the app's window can abort the process, and the VPN with it (docs/platforms.md).
+             ImpellerBackend=opengles is ignored in release builds; this one is not. -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
     </application>
 </manifest>

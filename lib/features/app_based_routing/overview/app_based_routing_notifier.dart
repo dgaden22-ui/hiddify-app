@@ -4,25 +4,36 @@ import 'package:hiddify/core/model/region.dart';
 import 'package:hiddify/core/preferences/general_preferences.dart';
 import 'package:hiddify/features/app_based_routing/data/auto_selection_repository.dart';
 import 'package:hiddify/features/app_based_routing/data/auto_selection_repository_provider.dart';
+import 'package:hiddify/features/app_based_routing/data/installed_packages.dart';
 import 'package:hiddify/features/app_based_routing/data/selected_data_provider.dart';
 import 'package:hiddify/features/app_based_routing/model/per_app_proxy_mode.dart';
 import 'package:hiddify/features/app_based_routing/overview/auto_selection_notifier.dart';
 import 'package:hiddify/features/settings/data/config_option_repository.dart';
 import 'package:hiddify/utils/utils.dart';
-import 'package:installed_apps/index.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'app_based_routing_notifier.g.dart';
+
+/// Auto selection comes with turning App-based routing on, until the user turns it off.
+bool appRoutingAutoFollows(T Function<T>(ProviderListenable<T>) read) =>
+    !read(Preferences.autoAppsSelectionOffByUser) && read(ConfigOptions.region) != Region.other;
 
 @riverpod
 class AppBasedRouting extends _$AppBasedRouting with AppLogger {
   StreamSubscription? _includeSubscription;
   StreamSubscription? _excludeSubscription;
   Timer? _timer;
+
+  /// Installed packages, listed once per build: auto selected patterns are matched against them.
+  late Future<Set<String>> _phonePkgs;
+
   @override
   Future<void> build() async {
     ref.listen(ConfigOptions.region, (_, _) => _onRegionChanged());
-    final phonePkgs = (await InstalledApps.getInstalledApps(false)).map((e) => e.packageName).toSet();
+    _phonePkgs = installedPackageNames();
+    final phonePkgs = await _phonePkgs;
+    // apps installed since the list was applied
+    await ref.read(appProxyDataSourceProvider).matchAutoPatterns(phonePkgs: phonePkgs);
     _includeSubscription = ref
         .read(appProxyDataSourceProvider)
         .watchActivePackages(phonePkgs: phonePkgs, mode: AppProxyMode.include)
@@ -45,9 +56,7 @@ class AppBasedRouting extends _$AppBasedRouting with AppLogger {
 
   bool get _autoOn => ref.read(Preferences.autoAppsSelectionRegion) != null;
 
-  /// Auto selection comes with turning App-based routing on, until the user turns it off.
-  bool get _autoFollows =>
-      !ref.read(Preferences.autoAppsSelectionOffByUser) && ref.read(ConfigOptions.region) != Region.other;
+  bool get _autoFollows => appRoutingAutoFollows(ref.read);
 
   /// Turning it on again brings back its mode and list.
   Future<void> setEnabled(bool enabled) async {
@@ -106,7 +115,9 @@ class AppBasedRouting extends _$AppBasedRouting with AppLogger {
     // the region or the mode changed while the list loaded, and that change already settled auto selection
     if (ref.read(ConfigOptions.region) != region || ref.read(Preferences.perAppProxyMode) != mode) return;
     if (result == AutoSelectionResult.success) {
-      await ref.read(appProxyDataSourceProvider).applyAutoSelection(autoList: list!, mode: mode);
+      final dataSource = ref.read(appProxyDataSourceProvider);
+      await dataSource.applyAutoSelection(autoList: list!, mode: mode);
+      await dataSource.matchAutoPatterns(phonePkgs: await _phonePkgs);
       await ref.read(Preferences.autoAppsSelectionRegion.notifier).update(region);
       await ref.read(Preferences.autoAppsSelectionLastUpdate.notifier).update(DateTime.now());
     } else if (result == AutoSelectionResult.notFound) {

@@ -1,12 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:fluentui_system_icons/fluentui_system_icons.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hiddify/core/router/go_router/helper/active_breakpoint_notifier.dart';
 import 'package:hiddify/utils/utils.dart';
-import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'in_app_notification_controller.g.dart';
@@ -121,13 +119,17 @@ void showAppSnackBar(
         padding: EdgeInsetsDirectional.fromSTEB(16, 2, action == null ? 8 : 4, 2),
         // at most 480 wide, 16 from the sides on a narrow screen. A margin instead of a width: SnackBar
         // takes only one of them. On a phone it clears the 80 high bottom bar by 12.
-        margin: EdgeInsets.fromLTRB(side, 0, side, Breakpoint(messenger.context).isMobile() ? 92 : 16),
+        margin: EdgeInsets.fromLTRB(side, 0, side, snackBarBottomGap(messenger.context)),
         action: action == null ? null : SnackBarAction(label: action.label, onPressed: action.onPressed),
         // the timer above closes it: SnackBar's own can't stop while the pointer is on it
         persist: true,
       ),
     );
 }
+
+/// How far above the bottom inset the app's SnackBars sit: on a phone they clear the 80 high
+/// bottom bar by 12, else 16.
+double snackBarBottomGap(BuildContext context) => Breakpoint(context).isMobile() ? 92 : 16;
 
 /// Shows the app's SnackBars above every route, so a dialog or a bottom sheet can't cover them.
 ///
@@ -163,9 +165,9 @@ class SnackBarHost extends StatelessWidget {
 
 extension NotificationTypeX on NotificationType {
   IconData get _icon => switch (this) {
-    NotificationType.success => FluentIcons.checkmark_circle_24_regular,
-    NotificationType.error => FluentIcons.dismiss_circle_24_regular,
-    NotificationType.info => FluentIcons.info_24_regular,
+    NotificationType.success => Icons.check_circle_outline_rounded,
+    NotificationType.error => Icons.cancel_outlined,
+    NotificationType.info => Icons.info_outline_rounded,
   };
 
   Color get _color => switch (this) {

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/model/failures.dart';
@@ -34,11 +35,37 @@ sealed class ConnectionFailure with _$ConnectionFailure, Failure {
   @With<ExpectedMeasuredFailure>()
   const factory ConnectionFailure.backgroundCoreNotAvailable([String? message]) = BackgroundCoreNotAvailable;
 
+  /// A VPN that was up ended with the desktop VPN service it ran in: the service crashed, hung or
+  /// was restarted. Not a failed start.
+  @With<ExpectedMeasuredFailure>()
+  const factory ConnectionFailure.serviceLost([String? message]) = ServiceLost;
+
   @With<ExpectedMeasuredFailure>()
   const factory ConnectionFailure.missiingWarpLicense() = MissingWarpLicense;
 
   @With<ExpectedMeasuredFailure>()
   const factory ConnectionFailure.missingPsiphonLicense() = MissingPsiphonLicense;
+
+  factory ConnectionFailure.fromError(Object error, [StackTrace? stackTrace]) => switch (error) {
+    ConnectionFailure() => error,
+    PlatformException(code: 'MACOS_VPN_APPROVAL_REQUIRED', :final message) => ConnectionFailure.missingVpnPermission(
+      message,
+    ),
+    PlatformException(code: 'MACOS_VPN', message: final message?) => ConnectionFailure.unexpected(message, stackTrace),
+    _ => ConnectionFailure.unexpected(error, stackTrace),
+  };
+
+  /// The profile's config file is gone, and [reason] says why downloading it again failed. That
+  /// reason is what the user can act on: a filtered subscription server needs another network or
+  /// another profile, not the update the bare message asks for (#2811).
+  factory ConnectionFailure.missingConfig(TranslationsEn t, [Failure? reason]) {
+    final missing = t.errors.singbox.missingConfig;
+    if (reason == null) return ConnectionFailure.invalidConfig(missing);
+    // errorToPair, not present: an unexpected failure presents no message of its own, only its cause does
+    final (:type, :message) = t.errorToPair(reason);
+    final why = message == null || message.isEmpty ? type : '$type\n$message';
+    return ConnectionFailure.invalidConfig('$missing\n\n$why');
+  }
 
   @override
   ({String type, String? message}) present(TranslationsEn t) {
@@ -59,6 +86,7 @@ sealed class ConnectionFailure with _$ConnectionFailure, Failure {
         configOptionFailure?.present(t) ?? (type: t.errors.singbox.invalidConfigOptions, message: message),
       InvalidConfig(:final message) => (type: t.errors.singbox.invalidConfig, message: message),
       BackgroundCoreNotAvailable(:final message) => (type: t.errors.connectivity.core, message: message),
+      ServiceLost(:final message) => (type: t.errors.connectivity.serviceLost, message: message),
       MissingWarpLicense() => (type: t.errors.warp.missingLicense, message: t.errors.warp.missingLicenseMsg),
       MissingPsiphonLicense() => (type: t.errors.psiphon.missingLicense, message: t.errors.psiphon.missingLicenseMsg),
     };

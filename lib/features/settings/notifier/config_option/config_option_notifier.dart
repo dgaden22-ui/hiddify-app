@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dartx/dartx_io.dart';
 import 'package:file_picker/file_picker.dart';
@@ -7,11 +6,11 @@ import 'package:flutter/services.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/notification/in_app_notification_controller.dart';
 import 'package:hiddify/features/connection/data/connection_data_providers.dart';
+import 'package:hiddify/features/connection/model/connection_status.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
 import 'package:hiddify/features/settings/data/config_option_repository.dart';
 import 'package:hiddify/utils/custom_loggers.dart';
-import 'package:hiddify/utils/platform_utils.dart';
 import 'package:json_path/json_path.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -31,10 +30,21 @@ class ConfigOptionNotifier extends _$ConfigOptionNotifier with AppLogger {
       if (next != previous && next != serviceSingboxOptions) {
         if (_lastUpdate == null || DateTime.now().difference(_lastUpdate!) > const Duration(milliseconds: 100)) {
           _lastUpdate = DateTime.now();
-          if (serviceSingboxOptions?.enableTun != next.enableTun) {
-            loggy.debug("tun option changed, reconnecting");
-            await ref.read(connectionNotifierProvider.notifier).toggleConnection();
-            await ref.read(connectionNotifierProvider.notifier).toggleConnection();
+          // router mode readies the system (IP forwarding) only when the core starts, so a change
+          // between it and VPN mode, the same TUN, is a reconnect too, never a hot reload; and so is
+          // network bonding: Android asks for mobile data as its service starts
+          if (serviceSingboxOptions?.enableTun != next.enableTun ||
+              serviceSingboxOptions?.routerMode != next.routerMode ||
+              serviceSingboxOptions?.networkBonding != next.networkBonding) {
+            loggy.debug("tun, router mode or network bonding changed, reconnecting");
+            final connection = ref.read(connectionNotifierProvider.notifier);
+            await connection.toggleConnection();
+            // The first toggle returns when the stop is sent; the status becomes Disconnected a
+            // little later, through the status stream. A toggle before that finds Disconnecting
+            // and does nothing, so the connection never came back: on Windows and Linux, where
+            // the stop also tears down the admin service, VPN ↔ proxy modes always lost that race.
+            await _untilDisconnected();
+            await connection.toggleConnection();
           } else {
             final activeProfile = await ref.read(activeProfileProvider.future);
             return await ref.read(connectionNotifierProvider.notifier).reconnect(activeProfile);
@@ -47,6 +57,21 @@ class ConfigOptionNotifier extends _$ConfigOptionNotifier with AppLogger {
   }
 
   DateTime? _lastUpdate;
+
+  /// Waits for the connection to report Disconnected (or a failure), at most [_stopWait].
+  Future<void> _untilDisconnected() async {
+    final deadline = DateTime.now().add(_stopWait);
+    while (DateTime.now().isBefore(deadline)) {
+      final status = ref.read(connectionNotifierProvider);
+      if (status is AsyncError || status.value is Disconnected) return;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    loggy.warning("the core did not report disconnected within $_stopWait; connecting anyway");
+  }
+
+  /// Longer than the stop's own bounds (12 s for a managed core), so a stop that gives up still
+  /// reports first.
+  static const _stopWait = Duration(seconds: 15);
 
   Future<String?> _exportJson(bool excludePrivate) async {
     try {
@@ -93,19 +118,9 @@ class ConfigOptionNotifier extends _$ConfigOptionNotifier with AppLogger {
       final json = await _exportJson(excludePrivate);
       if (json == null) return false;
       final bytes = utf8.encode(json);
-      final outputFile = await FilePicker.platform.saveFile(
-        fileName: 'options.json',
-        type: FileType.custom,
-        allowedExtensions: ['json'],
-        bytes: bytes,
-      );
+      // the picker writes the bytes itself, on every platform
+      final outputFile = await FilePicker.saveFile(fileName: 'options.json', bytes: bytes);
       if (outputFile == null) return false;
-      if (PlatformUtils.isDesktop) {
-        final file = File(outputFile);
-        if (file.extension != '.json') return false;
-        if (!await file.exists()) await file.parent.create(recursive: true);
-        await file.writeAsBytes(bytes);
-      }
       ref.read(inAppNotificationControllerProvider).showSuccessToast(t.common.msg.export.file.success);
       return true;
     } catch (e, st) {
@@ -149,11 +164,9 @@ class ConfigOptionNotifier extends _$ConfigOptionNotifier with AppLogger {
   Future<bool> importFromJsonFile() async {
     final t = ref.read(translationsProvider).requireValue;
     try {
-      final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['json']);
-      if (result == null) return false;
-      final file = File(result.files.single.path!);
-      if (!await file.exists()) return false;
-      final bytes = await file.readAsBytes();
+      final picked = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['json']);
+      if (picked == null) return false;
+      final bytes = await picked.readAsBytes();
       await _importJson(utf8.decode(bytes));
       ref.read(inAppNotificationControllerProvider).showSuccessToast(t.common.msg.import.success);
       return true;

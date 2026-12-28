@@ -1,6 +1,7 @@
 package com.hiddify.hiddify
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Base64
 import com.hiddify.hiddify.bg.ProxyService
 import com.hiddify.hiddify.bg.VPNService
@@ -67,6 +68,51 @@ object Settings {
         get() = preferences.getString(SettingsKey.SERVICE_MODE, ServiceMode.VPN)!!
         set(value) = preferences.edit().putString(SettingsKey.SERVICE_MODE, value).apply()
 
+    /** The kill switch (ConfigOptions.killSwitch): only holding the app's connect button stops the VPN. */
+    val killSwitch: Boolean
+        get() = preferences.getBoolean(SettingsKey.KILL_SWITCH, false)
+
+    /** With the kill switch on, only holding the app's connect button stops the VPN. */
+    val killSwitchHold: Boolean
+        get() = preferences.getBoolean(SettingsKey.KILL_SWITCH_HOLD, true)
+
+    /** While the kill switch blocks, the local network still gets through (printers, a NAS, the router). */
+    val killSwitchAllowLan: Boolean
+        get() = preferences.getBoolean(SettingsKey.KILL_SWITCH_ALLOW_LAN, true)
+
+    /** Shortcuts and other apps connect and disconnect through ShortcutActivity; off, they only open the app. */
+    val externalControl: Boolean
+        get() = preferences.getBoolean(SettingsKey.EXTERNAL_CONTROL, true)
+
+    /** Uses every network of the device at once (ConfigOptions.networkBonding, bg/BondedNetworks.kt). */
+    val networkBonding: Boolean
+        get() = preferences.getBoolean(SettingsKey.NETWORK_BONDING, false)
+
+    /** Calls [onOff] once the kill switch is turned off; the returned listener must be kept and unwatched. */
+    fun watchKillSwitchOff(onOff: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == SettingsKey.KILL_SWITCH && !killSwitch) onOff()
+        }.also { preferences.registerOnSharedPreferenceChangeListener(it) }
+
+    /**
+     * Calls [onChange] when a setting that decides what a widget tap does changes: the service
+     * mode, the kill switch and its hold-to-stop. The returned listener must be kept: the
+     * preferences hold it weakly.
+     */
+    fun watchWidgetTap(onChange: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == SettingsKey.SERVICE_MODE || key == SettingsKey.KILL_SWITCH || key == SettingsKey.KILL_SWITCH_HOLD) onChange()
+        }.also { preferences.registerOnSharedPreferenceChangeListener(it) }
+
+    /** Calls [onChange] when the service mode changes. Keep the listener: it is held weakly. */
+    fun watchServiceMode(onChange: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == SettingsKey.SERVICE_MODE) onChange()
+        }.also { preferences.registerOnSharedPreferenceChangeListener(it) }
+
+    fun unwatch(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        preferences.unregisterOnSharedPreferenceChangeListener(listener)
+
     var configOptions: String
         get() = preferences.getString(SettingsKey.CONFIG_OPTIONS, "")!!
         set(value) = preferences.edit().putString(SettingsKey.CONFIG_OPTIONS, value).apply()
@@ -76,7 +122,7 @@ object Settings {
         set(value) = preferences.edit().putBoolean(SettingsKey.DEBUG_MODE, value).apply()
 
     var disableMemoryLimit: Boolean
-        get() = preferences.getBoolean(SettingsKey.DISABLE_MEMORY_LIMIT, false)
+        get() = preferences.getBoolean(SettingsKey.DISABLE_MEMORY_LIMIT, true)
         set(value) =
             preferences.edit().putBoolean(SettingsKey.DISABLE_MEMORY_LIMIT, value).apply()
 
@@ -93,6 +139,19 @@ object Settings {
     var startedByUser: Boolean
         get() = preferences.getBoolean(SettingsKey.STARTED_BY_USER, false)
         set(value) = preferences.edit().putBoolean(SettingsKey.STARTED_BY_USER, value).apply()
+
+    /**
+     * The kill switch blocks all traffic in place of a core that went down. Kept across the
+     * process, so Android's restart of the sticky service puts the block up again. Written at
+     * once: the process may end right after. Only a change is written: it is set on the main
+     * thread at every start and stop, where a write to the disk each time would hold it up.
+     */
+    var killSwitchBlocked: Boolean
+        get() = preferences.getBoolean(SettingsKey.KILL_SWITCH_BLOCKED, false)
+        set(value) {
+            if (preferences.getBoolean(SettingsKey.KILL_SWITCH_BLOCKED, false) == value) return
+            preferences.edit().putBoolean(SettingsKey.KILL_SWITCH_BLOCKED, value).commit()
+        }
 
     fun serviceClass(): Class<*> {
         return when (serviceMode) {
@@ -145,22 +204,12 @@ object Settings {
 
 
 
-    var grpcFlutterPublicKey: ByteArray
-        get() {
-            val encoded = preferences.getString(SettingsKey.GRPC_FLUTTER_PUBLIC_KEY, null)
-            return encoded?.let { Base64.decode(it, Base64.DEFAULT) } ?: ByteArray(0)
-        }
-        set(value) {
-            val encoded = Base64.encodeToString(value, Base64.DEFAULT)
-            preferences.edit().putString(SettingsKey.GRPC_FLUTTER_PUBLIC_KEY, encoded).apply()
-        }
+    // the VPN core's port the app chose last (17079, or a free one: lib/hiddifycore/core_interface/core_ports.dart);
+    // before any start, the usual one: 17078 is the app's own core, in this same process
     var grpcServiceModePort: Int
-        get() = preferences.getInt(SettingsKey.GRPC_PORT, 17178)!!
+        get() = preferences.getInt(SettingsKey.GRPC_PORT, 17079)!!
         set(value) = preferences.edit().putInt(SettingsKey.GRPC_PORT, value).apply()
 
-    var startCoreAfterStartingService: Boolean
-        get() = preferences.getBoolean(SettingsKey.START_CORE_ON_STARTING_SERVICE, false)
-        set(value) = preferences.edit().putBoolean(SettingsKey.START_CORE_ON_STARTING_SERVICE, value).apply()
 
 
 }

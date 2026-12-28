@@ -11,17 +11,24 @@ import 'dart:async';
 import 'dart:developer' as dev;
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show debugPrint, kReleaseMode;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb, kReleaseMode;
 import 'package:hiddify/core/logger/log_level_compat.dart';
 import 'package:hiddify/core/logger/ring/log_ring.dart';
 import 'package:hiddify/core/logger/sinks/file_sink.dart';
 import 'package:hiddify/core/model/failures.dart';
 import 'package:logging/logging.dart';
 
-/// one place that turns a record into one line of text
+/// One place that turns a record into one line of text.
+///
+/// The error goes on the line too: "failed to update profile" alone says that
+/// something failed but not what, and the shared logs and reports are read from
+/// these lines. It is left out when the message already quotes it.
 String formatRecord(LogRecord r) {
   final time = r.time.toIso8601String().split('T')[1];
-  return '$time [${r.level.shortName.toUpperCase()}] [${r.loggerName}] ${messageOf(r)}';
+  final line = '$time [${r.level.shortName.toUpperCase()}] [${r.loggerName}] ${messageOf(r)}';
+  final error = r.error?.toString().replaceAll('\n', ' ').trim();
+  if (error == null || error.isEmpty || r.message.contains(error)) return line;
+  return '$line: $error';
 }
 
 /// The message, with the origin appended when the record carries a stack.
@@ -107,8 +114,7 @@ int errorFrames = 4;
 /// than at whoever called it.
 const _loggerInternals = 'package:hiddify/core/logger/';
 
-bool _isOurs(String frame) =>
-    frame.contains(ownPackagePrefix) && !frame.contains(_loggerInternals);
+bool _isOurs(String frame) => frame.contains(ownPackagePrefix) && !frame.contains(_loggerInternals);
 
 /// Turns the first frame from our own code into `Class.method (file.dart:line)`.
 ///
@@ -153,12 +159,7 @@ String? originOf(StackTrace? stack) {
 StackTrace? _ownFrames(StackTrace? stack) {
   if (stack == null) return null;
 
-  final mine = stack
-      .toString()
-      .split('\n')
-      .where(_isOurs)
-      .take(errorFrames)
-      .toList();
+  final mine = stack.toString().split('\n').where(_isOurs).take(errorFrames).toList();
 
   if (mine.isEmpty) return null;
   return StackTrace.fromString(mine.join('\n'));
@@ -166,6 +167,12 @@ StackTrace? _ownFrames(StackTrace? stack) {
 
 void _toConsole(LogRecord r) {
   if (r.level < _consoleLevel) return;
+  // a browser has no VM service for dev.log: its console is where a developer looks
+  if (kIsWeb) {
+    debugPrint(formatRecord(r));
+    if (r.stackTrace != null) debugPrint(_ownFrames(r.stackTrace).toString());
+    return;
+  }
   dev.log(
     messageOf(r),
     time: r.time,
@@ -184,8 +191,8 @@ void _toConsole(LogRecord r) {
 /// The file exists to survive a crash, and everything quieter than an error is
 /// already somewhere better: the page reads the in-memory ring, and the engine
 /// keeps its own complete log in data/box.log. Narrowing it to errors is also
-/// what lets the file stay unbounded — it grows by the handful, not by the
-/// thousand.
+/// what lets a small file span many runs — it grows by the handful, not by the
+/// thousand, and the sink cuts it to its newest part when it is full.
 void _toFile(LogRecord r) {
   if (r.level < Level.SEVERE) return;
   writeLogLine(formatRecord(r));
@@ -222,8 +229,7 @@ void _toRing(LogRecord r) => logRing.add(r);
 /// A phone in release keeps no log file — writing one continuously costs
 /// storage nobody reads. The history is in memory anyway, so it is written out
 /// only when the user actually asks to share it.
-Future<void> exportLogRing(String path) =>
-    writeLinesToFile(path, logRing.records.map(formatRecord));
+Future<void> exportLogRing(String path) => writeLinesToFile(path, logRing.records.map(formatRecord));
 
 // ------------------------------------------------ handles we may cancel later
 

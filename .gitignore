@@ -1,4 +1,5 @@
-
+*.crt
+*.p12
 # Miscellaneous
 *.class
 *.log
@@ -48,6 +49,9 @@ _unused_translations*.json
 **/*.dll
 **/*.dylib
 **/*.xcframework
+# the core's Swift packages (make ios-libs / macos-libs)
+/ios/Frameworks/HiddifyCore/
+/macos/Frameworks/HiddifyTunnelCore/
 /dist/
 /dist_docker/
 
@@ -77,3 +81,18 @@ windows/sign.cer
 /cert.pem
 /key.pem
 /sign.pfx
+.ci-secrets-export/
+
+.env
+
+# a local Go build cache and temp dir (GOCACHE, GOTMPDIR)
+/.gocache/
+/.gotmp/
+# Firebase client configs: the app no longer uses Firebase (removed in f4177da9)
+google-services.json
+GoogleService-Info.plist
+firebase_options.dart
+firebase_app_id_file.json
+
+# os-lab test report and its screenshots (kept next to the code, never committed)
+/lab-report/

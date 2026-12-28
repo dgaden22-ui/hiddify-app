@@ -2,42 +2,73 @@
 "profiles":[
   {
     "region": ["ir", "cn", "other"],
-    "title": {"en": "Warp & Psiphon", "fa": "وارپ و سایفون"},
+    "title": {"en": "WARP & Psiphon", "fa": "وارپ و سایفون"},
     "sublink": "https://raw.githubusercontent.com/hiddify/hiddify-app/refs/heads/main/test.configs/warp",
-    "tags": { "en": ["Warp"], "fa": ["وارپ"] },
+    "tags": { "en": ["WARP"], "fa": ["وارپ"] },
     "consent": {
-        "en": "Cloudflare WARP is a Free WireGuard VPN Provider. By enabling this option you are agreeing to the Cloudflare WARP's [Term of service](https://www.cloudflare.com/application/terms/) and [Privacy Policy](https://www.cloudflare.com/application/privacypolicy/).",
-        "fa": "وارپ کلودفلر یک ارائه دهنده رایگان وایرگارد است. با فعال کردن این گزینه، با [شرایط خدمات] (https://www.cloudflare.com/application/terms/) و [خط‌مشی رازداری] (https://www.cloudflare.com/application/) کلودفلر موافقت می‌کنید."
+        "en": "Cloudflare WARP is a free WireGuard VPN provider. By enabling this option, you agree to the Cloudflare WARP [Terms of Service](https://www.cloudflare.com/application/terms/) and [Privacy Policy](https://www.cloudflare.com/application/privacypolicy/).",
+        "fa": "وارپ کلادفلر یک ارائه‌دهنده‌ی رایگان وی‌پی‌ان مبتنی بر وایرگارد است. با فعال کردن این گزینه، با [شرایط خدمات](https://www.cloudflare.com/application/terms/) و [خط‌مشی رازداری](https://www.cloudflare.com/application/privacypolicy/) کلادفلر موافقت می‌کنید."
     }
   },
+  {
+    "region": ["ir", "cn", "other"],
+    "title": {"en": "Aether", "fa": "اتر"},
+    "sublink": "https://raw.githubusercontent.com/hiddify/hiddify-app/refs/heads/main/test.configs/aether",
+    "tags": { "en": ["WARP", "Psiphon"], "fa": ["وارپ", "سایفون"] },
+    "consent": {
+        "en": "These configurations follow the modes of [Aether](https://github.com/CluvexStudio/Aether), thanks to the great work of its developers: WARP over MASQUE, WARP inside MASQUE with an exit in another country through a public NAT64, and a MASQUE handshake made through Psiphon in Germany so that the exit stays abroad while the traffic goes direct.\nThey use Cloudflare WARP and Psiphon. By enabling this option, you agree to the Cloudflare WARP [Terms of Service](https://www.cloudflare.com/application/terms/) and [Privacy Policy](https://www.cloudflare.com/application/privacypolicy/), and to Psiphon's [License](https://psiphon.ca/en/license.html) and [Privacy Policy](https://psiphon.ca/en/privacy.html).\nThe public NAT64 gateways are run by third parties: they cannot read your traffic, but they can see its timing and volume.",
+        "fa": "این کانفیگ‌ها بر پایه‌ی حالت‌های [Aether](https://github.com/CluvexStudio/Aether) ساخته شده‌اند؛ از کار ارزشمند توسعه‌دهندگان آن سپاسگزاریم: وارپ روی MASQUE، وارپ درون MASQUE با خروجی در کشوری دیگر از راه NAT64 عمومی، و هندشیک MASQUE از راه سایفونِ آلمان که خروجی را در خارج نگه می‌دارد و ترافیک مستقیم رد می‌شود.\nاین کانفیگ‌ها از وارپ کلادفلر و سایفون استفاده می‌کنند. با فعال کردن این گزینه، با [شرایط خدمات](https://www.cloudflare.com/application/terms/) و [خط‌مشی رازداری](https://www.cloudflare.com/application/privacypolicy/) کلادفلر و با [مجوز](https://psiphon.ca/en/license.html) و [خط‌مشی رازداری](https://psiphon.ca/en/privacy.html) سایفون موافقت می‌کنید.\nدروازه‌های عمومی NAT64 را دیگران اداره می‌کنند: ترافیک شما را نمی‌توانند بخوانند، اما زمان‌بندی و حجم آن را می‌بینند."
+    }
+  },
+
   {
     "region": ["ir"],
     "title": {"en": "Patterniha", "fa": "پترنیها"},
     "sublink": "https://raw.githubusercontent.com/patterniha/Free-Configs/refs/heads/main/configs.txt",
-    "tags": { "en": ["mix"], "fa": ["عمومی"] },
+    "tags": { "en": ["Mix"], "fa": ["عمومی"] },
     "consent": {
-      "en": "This profile collects public and published configurations with the consent of their owners, and tests and verifies them to help the free flow of information.\nTo enhance security, Hidify applies a Warp-based security layer to these configurations to prevent the risk of unauthorized access to information.\nThere is no guarantee that this configuration will function properly and it is recommended to use it only in emergency situations.",
-      "fa": "این پروفایل کانفیگ‌های عمومی و منتشر شده را با رضایت صاحبان آن‌ها جمع آوری می‌کند و تست و بررسی می‌کند تا به گردش آزاد اطلاعات کمک کند.\nبرای بالا بردن امنیت، هیدیفای یک لایه امنیتی مبتنی بر وارپ بر روی این کانفیگها اعمال میکند تا از خطر دسترسی غیرمجاز به اطلاعات جلوگیری کند.\nهیچ ضمانتی برای عملکرد مناسب این کانفیگ وجود ندارد و پیشنهاد میشود صرفا در مواقع اضطراری از آن استفاده کنید"
+      "en": "This profile collects publicly published configurations with their owners' consent, then tests and verifies them to support the free flow of information.\nTo enhance security, Hiddify applies a WARP-based security layer to these configurations to reduce the risk of unauthorized access to your information.\nThere is no guarantee that these configurations will work properly, and it is recommended to use them only in emergencies.",
+      "fa": "این پروفایل کانفیگ‌های عمومی و منتشرشده را با رضایت صاحبانشان جمع‌آوری، تست و بررسی می‌کند تا به جریان آزاد اطلاعات کمک کند.\nبرای افزایش امنیت، هیدیفای یک لایه‌ی امنیتی مبتنی بر وارپ روی این کانفیگ‌ها اعمال می‌کند تا خطر دسترسی غیرمجاز به اطلاعات شما کاهش یابد.\nهیچ ضمانتی برای عملکرد مناسب این کانفیگ‌ها وجود ندارد و توصیه می‌شود فقط در مواقع اضطراری از آن‌ها استفاده کنید."
     }
   },
   {
     "region": ["ir"],
-    "title": {"en": "Anonymous 𝕏", "fa": "انونیموس 𝕏"},
+    "title": {"en": "Anonymous", "fa": "انانیموس"},
     "sublink": "https://raw.githubusercontent.com/4n0nymou3/multi-proxy-config-fetcher/refs/heads/main/configs/proxy_configs.txt",
-    "tags": { "en": ["mix"], "fa": ["عمومی"] },
+    "tags": { "en": ["Mix"], "fa": ["عمومی"] },
     "consent": {
-      "en": "This profile collects public and published configurations with the consent of their owners, and tests and verifies them to help the free flow of information.\nTo enhance security, Hidify applies a Warp-based security layer to these configurations to prevent the risk of unauthorized access to information.\nThere is no guarantee that this configuration will function properly and it is recommended to use it only in emergency situations.",
-      "fa": "این پروفایل کانفیگ‌های عمومی و منتشر شده را با رضایت صاحبان آن‌ها جمع آوری می‌کند و تست و بررسی می‌کند تا به گردش آزاد اطلاعات کمک کند.\nبرای بالا بردن امنیت، هیدیفای یک لایه امنیتی مبتنی بر وارپ بر روی این کانفیگها اعمال میکند تا از خطر دسترسی غیرمجاز به اطلاعات جلوگیری کند.\nهیچ ضمانتی برای عملکرد مناسب این کانفیگ وجود ندارد و پیشنهاد میشود صرفا در مواقع اضطراری از آن استفاده کنید"
+      "en": "This profile collects publicly published configurations with their owners' consent, then tests and verifies them to support the free flow of information.\nTo enhance security, Hiddify applies a WARP-based security layer to these configurations to reduce the risk of unauthorized access to your information.\nThere is no guarantee that these configurations will work properly, and it is recommended to use them only in emergencies.",
+      "fa": "این پروفایل کانفیگ‌های عمومی و منتشرشده را با رضایت صاحبانشان جمع‌آوری، تست و بررسی می‌کند تا به جریان آزاد اطلاعات کمک کند.\nبرای افزایش امنیت، هیدیفای یک لایه‌ی امنیتی مبتنی بر وارپ روی این کانفیگ‌ها اعمال می‌کند تا خطر دسترسی غیرمجاز به اطلاعات شما کاهش یابد.\nهیچ ضمانتی برای عملکرد مناسب این کانفیگ‌ها وجود ندارد و توصیه می‌شود فقط در مواقع اضطراری از آن‌ها استفاده کنید."
     }
   },
 {
     "region": ["ir"],
     "title": {"en": "Mahsa", "fa": "مهسا"},
     "sublink": "https://raw.githubusercontent.com/hiddify/hiddify-app/refs/heads/main/test.configs/mahsa",
-    "tags": { "en": ["mix"], "fa": ["عمومی"] },
+    "tags": { "en": ["Mix"], "fa": ["عمومی"] },
     "consent": {
-      "en": "This profile collects public and published configurations with the consent of their owners, and tests and verifies them to help the free flow of information.\nTo enhance security, Hidify applies a Warp-based security layer to these configurations to prevent the risk of unauthorized access to information.\nThere is no guarantee that this configuration will function properly and it is recommended to use it only in emergency situations.",
-      "fa": "این پروفایل کانفیگ‌های عمومی و منتشر شده را با رضایت صاحبان آن‌ها جمع آوری می‌کند و تست و بررسی می‌کند تا به گردش آزاد اطلاعات کمک کند.\nبرای بالا بردن امنیت، هیدیفای یک لایه امنیتی مبتنی بر وارپ بر روی این کانفیگها اعمال میکند تا از خطر دسترسی غیرمجاز به اطلاعات جلوگیری کند.\nهیچ ضمانتی برای عملکرد مناسب این کانفیگ وجود ندارد و پیشنهاد میشود صرفا در مواقع اضطراری از آن استفاده کنید"
+      "en": "This profile collects publicly published configurations with their owners' consent, then tests and verifies them to support the free flow of information.\nTo enhance security, Hiddify applies a WARP-based security layer to these configurations to reduce the risk of unauthorized access to your information.\nThere is no guarantee that these configurations will work properly, and it is recommended to use them only in emergencies.",
+      "fa": "این پروفایل کانفیگ‌های عمومی و منتشرشده را با رضایت صاحبانشان جمع‌آوری، تست و بررسی می‌کند تا به جریان آزاد اطلاعات کمک کند.\nبرای افزایش امنیت، هیدیفای یک لایه‌ی امنیتی مبتنی بر وارپ روی این کانفیگ‌ها اعمال می‌کند تا خطر دسترسی غیرمجاز به اطلاعات شما کاهش یابد.\nهیچ ضمانتی برای عملکرد مناسب این کانفیگ‌ها وجود ندارد و توصیه می‌شود فقط در مواقع اضطراری از آن‌ها استفاده کنید."
+    }
+  },
+  {
+    "region": ["ir"],
+    "title": {"en": "Anonymous Serverless (some sites only)", "fa": "انانیموس سرورلس (فقط برخی سایت‌ها)"},
+    "sublink": "https://raw.githubusercontent.com/4n0nymou3/multi-proxy-config-fetcher/refs/heads/main/configs/hiddify/Anonymous_Serverless.jsonc",
+    "tags": { "en": ["Serverless"], "fa": ["سرورلس"] },
+    "consent": {
+      "en": "This profile contains Serverless configurations that use the latest features of the Hiddify core to connect directly to websites and services, without any intermediary server. They work only for services that are not blocked at the IP level.\nThe profile may include several variants; if one does not work on your network, try another.\nThere is no guarantee that these configurations will work properly, and it is recommended to use them only in emergencies.",
+      "fa": "این پروفایل شامل کانفیگ‌های سرورلس است که با استفاده از جدیدترین قابلیت‌های هسته‌ی هیدیفای، بدون هیچ سرور واسطه‌ای و به‌صورت مستقیم به وب‌سایت‌ها و سرویس‌ها وصل می‌شوند. این کانفیگ‌ها فقط برای سرویس‌هایی کار می‌کنند که در سطح IP مسدود نشده باشند.\nاین پروفایل ممکن است چند نسخه داشته باشد؛ اگر یکی روی شبکه‌ی شما کار نکرد، نسخه‌ی دیگر را امتحان کنید.\nهیچ ضمانتی برای عملکرد مناسب این کانفیگ‌ها وجود ندارد و توصیه می‌شود فقط در مواقع اضطراری از آن‌ها استفاده کنید."
+    }
+  },
+  {
+    "region": ["ir", "cn", "other"],
+    "title": {"en": "Anonymous Psiphon (Multi-CDN)", "fa": "انانیموس سایفون (چند CDN)"},
+    "sublink": "https://raw.githubusercontent.com/4n0nymou3/multi-proxy-config-fetcher/refs/heads/main/configs/hiddify/Anonymous_Psiphon.jsonc",
+    "tags": { "en": ["Psiphon"], "fa": ["سایفون"] },
+    "consent": {
+        "en": "This profile uses the Psiphon network through the Psiphon tunnel core integrated into Hiddify. It enables CDN Fronting and a multi-CDN scanner that checks multiple supported CDN sets for available connection paths. No personal server or Psiphon account is required. Availability and performance depend on your network, and Psiphon connections support TCP only.\nBy enabling this option, you agree to Psiphon's [Terms of Service](https://psiphon.ca/en/license.html) and acknowledge its [Privacy Policy](https://psiphon.ca/en/privacy.html).",
+        "fa": "این پروفایل از شبکه‌ی Psiphon و هسته‌ی تونل آن که در Hiddify ادغام شده استفاده می‌کند. قابلیت CDN Fronting و اسکن چندمجموعه‌ای CDN را فعال می‌کند تا مسیرهای اتصال قابل استفاده را در مجموعه‌های مختلف CDN بررسی کند. برای استفاده از آن به سرور شخصی یا حساب Psiphon نیازی ندارید. دسترس‌پذیری و عملکرد آن به شبکه‌ی شما بستگی دارد و اتصال‌های Psiphon فقط از TCP پشتیبانی می‌کنند.\nبا فعال کردن این گزینه، با [شرایط خدمات](https://psiphon.ca/en/license.html) Psiphon موافقت می‌کنید و [خط‌مشی رازداری](https://psiphon.ca/en/privacy.html) آن را می‌پذیرید."
     }
   }
 ]

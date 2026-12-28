@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
@@ -5,23 +7,40 @@ import 'package:fpdart/fpdart.dart';
 import 'package:hiddify/core/db/db.dart';
 
 import 'package:hiddify/core/utils/exception_handler.dart';
+import 'package:hiddify/features/profile/data/ovpn_trust_store.dart';
+import 'package:hiddify/features/profile/data/profile_credentials.dart';
 import 'package:hiddify/features/profile/data/profile_data_mapper.dart';
 import 'package:hiddify/features/profile/data/profile_data_source.dart';
 import 'package:hiddify/features/profile/data/profile_parser.dart';
 import 'package:hiddify/features/profile/data/profile_path_resolver.dart';
+import 'package:hiddify/features/profile/model/duplicate_profile_choice.dart';
 import 'package:hiddify/features/profile/model/profile_entity.dart';
 import 'package:hiddify/features/profile/model/profile_failure.dart';
 import 'package:hiddify/features/profile/model/profile_sort_enum.dart';
+import 'package:hiddify/features/profile/model/received_subscription.dart';
+import 'package:hiddify/features/profile/model/skipped_links.dart';
 import 'package:hiddify/features/settings/data/config_option_repository.dart';
 import 'package:hiddify/hiddifycore/hiddify_core_service.dart';
 import 'package:hiddify/utils/custom_loggers.dart';
+import 'package:hiddify/utils/idna.dart';
 import 'package:uuid/uuid.dart';
+
+/// Asks the user what to do with a link they add that is already the profile [existing]; null when they
+/// cancelled, and nothing is added.
+typedef DuplicateProfileCallback = Future<DuplicateProfileChoice?> Function(ProfileEntity existing);
 
 abstract interface class ProfileRepository {
   TaskEither<ProfileFailure, Unit> init();
   TaskEither<ProfileFailure, ProfileEntity?> getById(String id);
   TaskEither<ProfileFailure, Unit> setAsActive(String id);
   TaskEither<ProfileFailure, Unit> setPinned(String id, bool pinned);
+
+  /// Moves the profiles into the order the user chose, [orderedIds] top first. Only the profiles
+  /// listed keep that order: the rest (such as ones added since) follow, after them.
+  TaskEither<ProfileFailure, Unit> reorder(List<String> orderedIds);
+
+  /// Saves the user's choices for the profile, without reading its configs again.
+  TaskEither<ProfileFailure, Unit> setUserOverride(String id, UserOverride userOverride);
   TaskEither<ProfileFailure, Unit> deleteById(String id, bool isActive);
   Stream<Either<ProfileFailure, ProfileEntity?>> watchActiveProfile();
   Stream<Either<ProfileFailure, bool>> watchHasAnyProfile();
@@ -29,10 +48,42 @@ abstract interface class ProfileRepository {
     ProfilesSort sort = ProfilesSort.lastUpdate,
     SortMode sortMode = SortMode.ascending,
   });
-  TaskEither<ProfileFailure, Unit> upsertRemote(String url, {UserOverride? userOverride, CancelToken? cancelToken});
-  TaskEither<ProfileFailure, Unit> addLocal(String content, {UserOverride? userOverride});
+
+  /// Adds the profile at [url], or updates it when one with that URL exists, or the one with id [profileId] when
+  /// given: two profiles may share a link, and an update must reach the one it is for. With [activate] (the user
+  /// adding a profile, not an update), an existing one becomes the active profile, as a new one does; when
+  /// [onDuplicate] is given, the user is asked first whether to use it or to add a copy of it, a new profile.
+  /// [onRetry] is told when a failed download is tried again. [replaces] is the link [url] stands for now, such as
+  /// the same one without the credentials its server asks for: a profile with that link is updated from [url], in
+  /// place of a second profile being added, and takes [url] when that update succeeds; it keeps its own link when
+  /// it fails. A profile updated by [profileId] takes [url] the same way.
+  /// [onSkipped] is told when some links of the subscription could not be read and are not in the profile.
+  TaskEither<ProfileFailure, Unit> upsertRemote(
+    String url, {
+    String? replaces,
+    UserOverride? userOverride,
+    CancelToken? cancelToken,
+    bool activate = false,
+    String? profileId,
+    DuplicateProfileCallback? onDuplicate,
+    DownloadRetryCallback? onRetry,
+    SkippedLinksCallback? onSkipped,
+  });
+
+  /// Adds [content] as a local profile; returns its id.
+  TaskEither<ProfileFailure, String> addLocal(
+    String content, {
+    UserOverride? userOverride,
+    SkippedLinksCallback? onSkipped,
+  });
   TaskEither<ProfileFailure, Unit> offlineUpdate(ProfileEntity nProfile, String nContent);
-  TaskEither<ProfileFailure, Unit> validateConfig(String path, String tempPath, String? profileOverride, bool debug);
+  TaskEither<ProfileFailure, Unit> validateConfig(
+    String path,
+    String tempPath,
+    String? profileOverride,
+    bool debug, {
+    SkippedLinksCallback? onSkipped,
+  });
   TaskEither<ProfileFailure, String> generateConfig(String id);
   TaskEither<ProfileFailure, String> getRawConfig(String id);
 }
@@ -44,7 +95,9 @@ class ProfileRepositoryImpl with ExceptionHandler, InfraLogger implements Profil
     required HiddifyCoreService singbox,
     required ConfigOptionRepository configOptionRepository,
     required ProfileParser profileParser,
-  }) : _profileParser = profileParser,
+    String Function()? hwid,
+  }) : _hwid = hwid,
+       _profileParser = profileParser,
        _configOptionRepo = configOptionRepository,
        _singbox = singbox,
        _profilePathResolver = profilePathResolver,
@@ -52,9 +105,15 @@ class ProfileRepositoryImpl with ExceptionHandler, InfraLogger implements Profil
 
   final ProfileDataSource _profileDataSource;
   final ProfilePathResolver _profilePathResolver;
+
+  /// The certificate authorities the user's trust in OpenVPN servers put aside, by profile.
+  OvpnTrustStore get _ovpnTrust => OvpnTrustStore(_profilePathResolver);
   final HiddifyCoreService _singbox;
   final ConfigOptionRepository _configOptionRepo;
   final ProfileParser _profileParser;
+
+  /// This device's HWID, which opens an encodify text locked for it.
+  final String Function()? _hwid;
 
   @override
   TaskEither<ProfileFailure, Unit> init() {
@@ -94,10 +153,27 @@ class ProfileRepositoryImpl with ExceptionHandler, InfraLogger implements Profil
   }
 
   @override
+  TaskEither<ProfileFailure, Unit> reorder(List<String> orderedIds) {
+    return TaskEither.tryCatch(() async {
+      await _profileDataSource.setSortIndexes({for (final (i, id) in orderedIds.indexed) id: i});
+      return unit;
+    }, ProfileFailure.unexpected);
+  }
+
+  @override
+  TaskEither<ProfileFailure, Unit> setUserOverride(String id, UserOverride userOverride) {
+    return TaskEither.tryCatch(() async {
+      await _profileDataSource.edit(id, ProfileEntriesCompanion(userOverride: Value(userOverride.toStr())));
+      return unit;
+    }, ProfileUnexpectedFailure.new);
+  }
+
+  @override
   TaskEither<ProfileFailure, Unit> deleteById(String id, bool isActive) {
     return TaskEither.tryCatch(() async {
       await _profileDataSource.deleteById(id, isActive);
       await _profilePathResolver.file(id).delete();
+      await _ovpnTrust.delete(id);
       return unit;
     }, ProfileUnexpectedFailure.new);
   }
@@ -121,6 +197,16 @@ class ProfileRepositoryImpl with ExceptionHandler, InfraLogger implements Profil
         .handleExceptions(ProfileUnexpectedFailure.new);
   }
 
+  /// [entry] as a profile, or null when it can not be read, logged.
+  ProfileEntity? _readable(ProfileEntry entry) {
+    try {
+      return entry.toEntity();
+    } catch (error, stackTrace) {
+      loggy.warning("profile [${entry.id}] (${entry.name}) can not be read, left out of the list", error, stackTrace);
+      return null;
+    }
+  }
+
   @override
   Stream<Either<ProfileFailure, List<ProfileEntity>>> watchAll({
     ProfilesSort sort = ProfilesSort.lastUpdate,
@@ -128,65 +214,160 @@ class ProfileRepositoryImpl with ExceptionHandler, InfraLogger implements Profil
   }) {
     return _profileDataSource
         .watchAll(sort: sort, sortMode: sortMode)
-        .map((event) => event.map((e) => e.toEntity()).toList())
+        // each profile on its own: one that can not be read is left out, not every profile with it
+        .map((event) => [for (final entry in event) ?_readable(entry)])
         .handleExceptions(ProfileUnexpectedFailure.new);
   }
 
   @override
-  TaskEither<ProfileFailure, Unit> upsertRemote(String url, {UserOverride? userOverride, CancelToken? cancelToken}) =>
-      TaskEither.tryCatch(
-        () async => await _profileDataSource.getByUrl(url).then((profEntry) => profEntry?.toEntity()),
-        ProfileFailure.unexpected,
-      ).flatMap((profEntity) {
+  TaskEither<ProfileFailure, Unit> upsertRemote(
+    String url, {
+    String? replaces,
+    UserOverride? userOverride,
+    CancelToken? cancelToken,
+    bool activate = false,
+    String? profileId,
+    DuplicateProfileCallback? onDuplicate,
+    DownloadRetryCallback? onRetry,
+    SkippedLinksCallback? onSkipped,
+  }) =>
+      TaskEither.tryCatch(() async {
+        // every way in (typed, pasted, a deep link) stores and fetches the host in ASCII (#2720)
+        final link = normalizeUrlHost(url);
+        ProfileEntity? profEntity;
+        var takesLink = false;
+        if (profileId != null) {
+          // an update of a known profile: by its id, as two profiles may share a link
+          profEntity = await _profileDataSource.getById(profileId).then((profEntry) => profEntry?.toEntity());
+          // a local profile has no link to update from: it would be added again under its own id
+          if (profEntity is! RemoteProfileEntity) throw const ProfileFailure.notFound();
+          // a link with the credentials its server asked for: the profile keeps it once the update succeeds
+          if (normalizeUrlHost(profEntity.url) != link) {
+            profEntity = profEntity.copyWith(url: link);
+            takesLink = true;
+          }
+        } else {
+          profEntity = await _profileDataSource.getByUrl(link).then((profEntry) => profEntry?.toEntity());
+          if (profEntity == null && replaces != null) {
+            // the profile is there under the link this one replaces: it is updated from the new link, not a
+            // second profile added. It is saved with the new link once that download succeeds, not before:
+            // credentials that turn out wrong must not take the place of what its link had
+            final previous = await _profileDataSource
+                .getByUrl(normalizeUrlHost(replaces))
+                .then((profEntry) => profEntry?.toEntity());
+            if (previous is RemoteProfileEntity) {
+              profEntity = previous.copyWith(url: link);
+              takesLink = true;
+            }
+          }
+          // the user adds a link that is already a profile: they choose between that profile and a copy
+          if (activate && onDuplicate != null && profEntity != null) {
+            switch (await onDuplicate(profEntity)) {
+              case null:
+                throw const ProfileFailure.cancelByUser();
+              case DuplicateProfileChoice.addCopy:
+                // a new profile, with a new id, added below; its name gets a " (2)" when taken
+                profEntity = null;
+                takesLink = false;
+              case DuplicateProfileChoice.useExisting:
+                break;
+            }
+          }
+        }
+        // adding a profile that is already there selects it, before the update, which may fail on a server that
+        // is down: the profile is there either way
+        if (activate && profEntity != null && !profEntity.active) {
+          await _profileDataSource.edit(profEntity.id, const ProfileEntriesCompanion(active: Value(true)));
+        }
+        return (profEntity, takesLink);
+        // a cancelled duplicate stays a cancelByUser, not an unexpected failure
+      }, (error, stackTrace) => error is ProfileFailure ? error : ProfileFailure.unexpected(error, stackTrace)).flatMap((
+        found,
+      ) {
+        final (profEntity, takesLink) = found;
         // if profile is null, generate id
         final id = profEntity?.id ?? const Uuid().v4();
         final file = _profilePathResolver.file(id);
         final tempFile = _profilePathResolver.tempFile(id);
+        final stagedFile = _profilePathResolver.stagedFile(id);
+        // what the server sent, for the details of a profile that can not be read
+        ReceivedSubscription? received;
         final TaskEither<ProfileFailure, Unit> task;
         if (profEntity != null && profEntity is RemoteProfileEntity) {
           // Update
-          if (userOverride != null) {
-            profEntity = profEntity.copyWith(userOverride: userOverride);
-          }
+          final remote = userOverride != null ? profEntity.copyWith(userOverride: userOverride) : profEntity;
           task = _profileParser
-              .updateRemote(rp: profEntity, tempFilePath: tempFile.path, cancelToken: cancelToken)
+              .updateRemote(
+                rp: remote,
+                tempFilePath: tempFile.path,
+                cancelToken: cancelToken,
+                onRetry: onRetry,
+                onReceived: (r) => received = r,
+              )
               .flatMap(
-                (profEntity) =>
-                    validateConfig(
-                      file.path,
-                      tempFile.path,
-                      ProfileParser.profileOverrideHelper(profile: profEntity),
-                      false,
-                    ).flatMap(
-                      (unit) => TaskEither.tryCatch(() async {
-                        await _profileDataSource.edit(id, profEntity);
-                        return unit;
-                      }, ProfileFailure.unexpected),
-                    ),
+                // what the user gave its OpenVPN servers is in the profile as stored now, not in what the
+                // server sends: it is read before the new one takes its place. The core writes the new
+                // config apart, the edits are carried into it, and only then it replaces the stored one,
+                // so a failure leaves the stored config and the profile's row as they were
+                (profEntity) => _storedConfig(file).flatMap(
+                  (before) =>
+                      validateConfig(
+                            stagedFile.path,
+                            tempFile.path,
+                            ProfileParser.profileOverrideHelper(profile: profEntity),
+                            false,
+                            onSkipped: onSkipped,
+                          )
+                          .mapLeft((failure) => _withReceived(failure, received))
+                          .flatMap((_) => _keepOvpnUserEdits(id, stagedFile, before))
+                          .flatMap(
+                            (_) => TaskEither.tryCatch(() async {
+                              await stagedFile.rename(file.path);
+                              return unit;
+                            }, ProfileFailure.unexpected),
+                          )
+                          .flatMap((_) => _markServerless(profEntity, file))
+                          .flatMap(
+                            (profEntity) => TaskEither.tryCatch(() async {
+                              // the download with the new link succeeded: the profile keeps it
+                              if (takesLink) {
+                                await _profileDataSource.edit(id, ProfileEntriesCompanion(url: Value(remote.url)));
+                              }
+                              await _profileDataSource.edit(id, profEntity);
+                              return unit;
+                            }, ProfileFailure.unexpected),
+                          ),
+                ),
               );
         } else {
           // Add
           task = _profileParser
               .addRemote(
                 id: id,
-                url: url,
+                url: normalizeUrlHost(url),
                 tempFilePath: tempFile.path,
                 userOverride: userOverride,
                 cancelToken: cancelToken,
+                onRetry: onRetry,
+                onReceived: (r) => received = r,
               )
               .flatMap(
                 (profEntity) =>
                     validateConfig(
-                      file.path,
-                      tempFile.path,
-                      ProfileParser.profileOverrideHelper(profile: profEntity),
-                      false,
-                    ).flatMap(
-                      (unit) => TaskEither.tryCatch(() async {
-                        await _profileDataSource.insert(profEntity);
-                        return unit;
-                      }, ProfileFailure.unexpected),
-                    ),
+                          file.path,
+                          tempFile.path,
+                          ProfileParser.profileOverrideHelper(profile: profEntity),
+                          false,
+                          onSkipped: onSkipped,
+                        )
+                        .mapLeft((failure) => _withReceived(failure, received))
+                        .flatMap((_) => _markServerless(profEntity, file))
+                        .flatMap(
+                          (profEntity) => TaskEither.tryCatch(() async {
+                            await _profileDataSource.insert(profEntity);
+                            return unit;
+                          }, ProfileFailure.unexpected),
+                        ),
               );
         }
         // The task is lazy: run it inside the try, so finally runs after it, not before.
@@ -195,12 +376,17 @@ class ProfileRepositoryImpl with ExceptionHandler, InfraLogger implements Profil
             return await task.run();
           } finally {
             if (tempFile.existsSync()) tempFile.deleteSync();
+            if (stagedFile.existsSync()) stagedFile.deleteSync();
           }
         });
       });
 
   @override
-  TaskEither<ProfileFailure, Unit> addLocal(String content, {UserOverride? userOverride}) =>
+  TaskEither<ProfileFailure, String> addLocal(
+    String content, {
+    UserOverride? userOverride,
+    SkippedLinksCallback? onSkipped,
+  }) =>
       TaskEither.tryCatch(() async {
         final id = const Uuid().v4();
         final file = _profilePathResolver.file(id);
@@ -212,22 +398,27 @@ class ProfileRepositoryImpl with ExceptionHandler, InfraLogger implements Profil
               .flatMap(
                 (profEntity) =>
                     validateConfig(
-                      file.path,
-                      tempFile.path,
-                      ProfileParser.profileOverrideHelper(profile: profEntity),
-                      false,
-                    ).flatMap(
-                      (unit) => TaskEither.tryCatch(() async {
-                        await _profileDataSource.insert(profEntity);
-                        return unit;
-                      }, ProfileFailure.unexpected),
-                    ),
+                          file.path,
+                          tempFile.path,
+                          ProfileParser.profileOverrideHelper(profile: profEntity),
+                          false,
+                          onSkipped: onSkipped,
+                        )
+                        .mapLeft((failure) => _withReceived(failure, ReceivedSubscription.text(content)))
+                        .flatMap((_) => _markServerless(profEntity, file))
+                        .flatMap(
+                          (profEntity) => TaskEither.tryCatch(() async {
+                            await _profileDataSource.insert(profEntity);
+                            return id;
+                          }, ProfileFailure.unexpected),
+                        ),
               );
           return (await task.run()).getOrElse((l) => throw l);
         } finally {
           if (tempFile.existsSync()) tempFile.deleteSync();
         }
-      }, ProfileFailure.unexpected);
+        // the failure of the task is the failure, not wrapped in an unexpected one
+      }, (err, st) => err is ProfileFailure ? err : ProfileFailure.unexpected(err, st));
 
   @override
   TaskEither<ProfileFailure, Unit> offlineUpdate(ProfileEntity profile, String nContent) =>
@@ -251,16 +442,19 @@ class ProfileRepositoryImpl with ExceptionHandler, InfraLogger implements Profil
                   ).flatMap(
                     (profEntity) =>
                         validateConfig(
-                          file.path,
-                          tempFile.path,
-                          ProfileParser.profileOverrideHelper(profile: profEntity),
-                          false,
-                        ).flatMap(
-                          (unit) => TaskEither.tryCatch(() async {
-                            await _profileDataSource.edit(id, profEntity);
-                            return unit;
-                          }, ProfileFailure.unexpected),
-                        ),
+                              file.path,
+                              tempFile.path,
+                              ProfileParser.profileOverrideHelper(profile: profEntity),
+                              false,
+                            )
+                            .mapLeft((failure) => _withReceived(failure, ReceivedSubscription.text(nContent)))
+                            .flatMap((_) => _markServerless(profEntity, file))
+                            .flatMap(
+                              (profEntity) => TaskEither.tryCatch(() async {
+                                await _profileDataSource.edit(id, profEntity);
+                                return unit;
+                              }, ProfileFailure.unexpected),
+                            ),
                   ),
             );
         // The task is lazy: run it inside the try, so finally runs after it, not before.
@@ -273,16 +467,60 @@ class ProfileRepositoryImpl with ExceptionHandler, InfraLogger implements Profil
         });
       });
 
+  /// The stored profile at [file] as it is now; null when there is none, or it can not be read: nothing
+  /// is carried over from it then, and the update goes on.
+  static TaskEither<ProfileFailure, String?> _storedConfig(File file) => TaskEither(() async {
+    try {
+      return right(await file.exists() ? await file.readAsString() : null);
+    } catch (_) {
+      return right(null);
+    }
+  });
+
+  /// [entry] marked serverless only, or not, from the config the core just stored for it at [file]
+  /// ([ProfileParser.withServerless]); a stored config that can not be read marks nothing.
+  static TaskEither<ProfileFailure, ProfileEntriesCompanion> _markServerless(ProfileEntriesCompanion entry, File file) =>
+      _storedConfig(file).map((stored) => ProfileParser.withServerless(entry, stored ?? ''));
+
+  /// The stored profile at [file], just updated, with what the user gave the OpenVPN endpoints of
+  /// profile [id] in [before], the profile as it was: their credentials and the server certificates
+  /// they trusted, which the server does not send, while it sends the certificate authority the
+  /// trust put aside (see [ProfileCredentials.carryOvpnEdits], [OvpnTrustStore]).
+  TaskEither<ProfileFailure, Unit> _keepOvpnUserEdits(String id, File file, String? before) => TaskEither.tryCatch(() async {
+    if (before == null || !ProfileCredentials.hasOvpnEndpoint(before)) return unit;
+    final now = await file.readAsString();
+    final kept = ProfileCredentials.carryOvpnEdits(before, now, casReplaced: await _ovpnTrust.read(id));
+    if (kept.json != now) await file.writeAsString(kept.json, flush: true);
+    await _ovpnTrust.write(id, kept.casReplaced);
+    return unit;
+  }, ProfileFailure.unexpected);
+
+  /// A profile the core can not read carries what was read, for the user to see in the details.
+  static ProfileFailure _withReceived(ProfileFailure failure, ReceivedSubscription? received) => switch (failure) {
+    ProfileInvalidConfigFailure(configOptionFailure: null, received: null) when received != null => failure.copyWith(
+      received: received,
+    ),
+    _ => failure,
+  };
+
   @override
-  TaskEither<ProfileFailure, Unit> validateConfig(String path, String tempPath, String? profileOverride, bool debug) =>
+  TaskEither<ProfileFailure, Unit> validateConfig(
+    String path,
+    String tempPath,
+    String? profileOverride,
+    bool debug, {
+    SkippedLinksCallback? onSkipped,
+  }) =>
       TaskEither.fromEither(_configOptionRepo.fullOptionsOverrided(profileOverride))
           .mapLeft((configOptionFailure) => ProfileFailure.invalidConfig(null, configOptionFailure))
           .flatMap(
             (overridedOptions) => _singbox
-                .changeOptions(overridedOptions)
+                .changeOptions(overridedOptions, forConnection: false)
                 .mapLeft(ProfileFailure.invalidConfig)
                 .flatMap(
-                  (_) => _singbox.validateConfigByPath(path, tempPath, debug).mapLeft(ProfileFailure.invalidConfig),
+                  (_) => _singbox
+                      .validateConfigByPath(path, tempPath, debug, hwid: _hwid?.call() ?? '', onSkipped: onSkipped)
+                      .mapLeft(ProfileFailure.invalidConfig),
                 ),
           );
 

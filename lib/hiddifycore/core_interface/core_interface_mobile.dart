@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:basic_utils/basic_utils.dart';
 import 'package:flutter/services.dart';
 import 'package:grpc/grpc.dart';
 import 'package:hiddify/core/model/directories.dart';
 import 'package:hiddify/core/utils/laststeam.dart';
 import 'package:hiddify/hiddifycore/core_interface/core_interface.dart';
+import 'package:hiddify/hiddifycore/core_interface/core_ports.dart';
+import 'package:hiddify/hiddifycore/core_interface/grpc_client_identity.dart';
 import 'package:hiddify/hiddifycore/core_interface/mtls_channel_cred.dart';
 import 'package:hiddify/hiddifycore/generated/v2/hcore/hcore_service.pbgrpc.dart';
 import 'package:hiddify/hiddifycore/generated/v2/hello/hello.pb.dart';
@@ -14,179 +15,366 @@ import 'package:hiddify/hiddifycore/generated/v2/hello/hello_service.pbgrpc.dart
 import 'package:hiddify/singbox/model/core_status.dart';
 
 import 'package:hiddify/utils/utils.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:rxdart/rxdart.dart';
 
 class CoreInterfaceMobile extends CoreInterface with InfraLogger {
+  // iOS: VPNManager.applyKillSwitch sets includeAllNetworks on the VPN profile. Android keeps a
+  // blocking VPN of its own (bg/KillSwitch.kt), which is no system kill switch.
+  @override
+  bool get killSwitchBySystem => PlatformUtils.isIOS;
+
+  @override
+  Future<void> killSwitchChanged({required bool on, required bool allowLan, required bool applePush}) async {
+    if (!PlatformUtils.isIOS) return;
+    try {
+      await methodChannel.invokeMethod<void>('set_kill_switch', {'on': on, 'allowLan': allowLan, 'applePush': applePush});
+    } catch (error) {
+      loggy.warning('kill switch: the VPN profile was not updated: $error');
+    }
+  }
+
+  @override
+  bool get coreSharesProcess => PlatformUtils.isAndroid;
+
+  static final _crashes = StreamController<void>.broadcast();
+
+  /// The core writes down a start or stop that does not end as a crash report (hcore hang.go): one
+  /// that took too long here is when to look for it, so the user is offered to send it at once.
+  @override
+  Stream<void> get coreCrashes => _crashes.stream;
+
+  /// After the core's own limits: a stop leaves a start behind 5 s after asking it to give up, and
+  /// reports a start that runs 15 s.
+  static const _hangCheckAfter = Duration(seconds: 8);
+
+  /// A stop that took this long left a hung start behind (the core gives it 5 s): its report is
+  /// written by then.
+  static const _leftBehindAfter = Duration(seconds: 4);
+
+  /// After the core reports a start that runs 15 s. The platform service says Started as soon as
+  /// it is up, before the core's start ends, so the wait for its status does not tell a hung start.
+  static const _startHangCheckAfter = Duration(seconds: 20);
+  Timer? _startHangCheck;
+
+  void _checkForHang() => _crashes.add(null);
+
   static const channelPrefix = "com.hiddify.app";
   static const methodChannel = MethodChannel("$channelPrefix/method");
   static const statusChannel = EventChannel("$channelPrefix/service.status", JSONMethodCodec());
   static const alertsChannel = EventChannel("$channelPrefix/service.alerts", JSONMethodCodec());
 
-  late Uint8List serverPublicKey;
-  static final cert = CryptoUtils.generateEcKeyPair();
+  /// Made once and kept in the app's private folder, then reused by every launch and by the
+  /// platform service (see GrpcClientIdentity).
+  late GrpcClientIdentity _identity;
 
-  // DgadenVPN: own ports, so the core never collides with an installed Hiddify.
-  static const portBack = 17179;
-  static const portFront = 17178;
+  /// Where the two cores listen: their usual ports, or free ones when another program holds those
+  /// (see [CorePorts]). Loaded by [setup].
+  MobileCorePorts? _ports;
+  int get portFront => _ports?.front ?? MobileCorePorts.defaultFront;
+  int get portBack => _ports?.back ?? MobileCorePorts.defaultBack;
 
   bool _isBgClientAvailable = false;
   bool _debug = false;
+  bool _useMtls = false;
+  ChannelCredentials _credentials = const ChannelCredentials.insecure();
 
   late LastStream<CoreStatus> _status;
+  StreamSubscription<CoreStatus>? _nativeStatusSubscription;
+  final _managedStatus = BehaviorSubject<CoreStatus>.seeded(const CoreStatus.stopped());
   ClientChannel? _fgChannel;
   ClientChannel? _bgChannel;
+
+  bool _isMtlsMode(int mode) => mode == 1 || mode == 2;
+
+  @override
+  // Platform VPN/service status is the source of truth on mobile (survives app relaunch).
+  Stream<CoreStatus>? get managedStatus => _managedStatus.stream;
+
+  @override
+  Future<void> dispose() async {
+    await _nativeStatusSubscription?.cancel();
+    _nativeStatusSubscription = null;
+    await Future.wait([?_fgChannel?.shutdown(), ?_bgChannel?.shutdown()]);
+  }
+
   @override
   Future<String> setup(Directories directories, bool debug, int mode) async {
-    final channelOption = [1, 2].contains(mode)
-        ? MTLSChannelCredentials(serverPublicKey: serverPublicKey, clientKey: cert)
-        : const ChannelCredentials.insecure();
     _debug = debug;
+    _useMtls = _isMtlsMode(mode);
+    // The identity is kept in the private base folder only while the core runs with mTLS: the
+    // core and the platform service take its presence as the switch, and trust it by reading the
+    // file, so nothing is passed over the method channel.
+    final identityDirectory = Directory('${directories.baseDir.path}/grpc');
+    if (_useMtls) {
+      _identity = await GrpcClientIdentity.loadOrCreate(identityDirectory);
+    } else if (await identityDirectory.exists()) {
+      await identityDirectory.delete(recursive: true);
+    }
+
+    // Created once. setup runs again on every resume, including the one right after the VPN
+    // dialog closes; a replaced stream would leave a start that is waiting on it deaf.
+    if (_nativeStatusSubscription == null) {
+      final status = statusChannel.receiveBroadcastStream().map(CoreStatus.fromEvent);
+      final alerts = alertsChannel.receiveBroadcastStream().map(CoreStatus.fromEvent);
+      final merged = ValueConnectableStream(Rx.merge([status, alerts])).autoConnect();
+      _status = LastStream(merged);
+      _nativeStatusSubscription = merged.listen(_managedStatus.add);
+    }
+
+    final ports = _ports ??= await MobileCorePorts.load(directories.baseDir);
+    // An open port is this app's core only when this process set it up there: the core outlives
+    // the Flutter engine (resume, an Android activity made again), but not the process. Open in a
+    // new process, another program holds it, and its core would be taken for this app's.
+    var frontUp = await isPortOpen('127.0.0.1', ports.front);
+    if (frontUp && !ports.frontIsOurs) {
+      ports.front = await CorePorts.pick(MobileCorePorts.defaultFront);
+      frontUp = false;
+    }
+
+    // Start the core first — the server certificate only exists after setup.
+    if (!frontUp) {
+      final dynamic setupResult;
+      try {
+        setupResult = await methodChannel.invokeMethod<dynamic>('setup', {
+          'baseDir': directories.baseDir.path,
+          'workingDir': directories.workingDir.path,
+          'tempDir': directories.tempDir.path,
+          'grpcPort': portFront,
+          'mode': mode,
+          'debug': debug,
+        });
+      } on PlatformException catch (e) {
+        // the native setup answers a failure (the core could not be set up) with an error
+        return 'core setup failed: ${e.message}';
+      }
+      _applyNativeStatusPayload(setupResult);
+      if (!await waitUntilPort(portFront, true, null)) {
+        return 'failed to start foreground gRPC';
+      }
+      ports.frontPid = pid;
+      await ports.save();
+    } else if (PlatformUtils.isIOS) {
+      // Fg core already up (e.g. resume); still reload NE status so a live tunnel is mirrored.
+      final syncResult = await methodChannel.invokeMethod<dynamic>('setup_vpn');
+      _applyNativeStatusPayload(syncResult);
+    }
+
+    try {
+      _credentials = await _buildCredentials();
+    } catch (e, st) {
+      loggy.error('mTLS credentials failed', e, st);
+      return 'mTLS setup failed: $e';
+    }
+
+    // Probe that the channel works before replacing clients.
     final helloChannel = ClientChannel(
       '127.0.0.1',
       port: portFront,
-      options: ChannelOptions(credentials: channelOption),
+      options: ChannelOptions(credentials: _credentials),
     );
-    final helloClient = HelloClient(helloChannel);
-    final status = statusChannel.receiveBroadcastStream().map(CoreStatus.fromEvent);
-    final alerts = alertsChannel.receiveBroadcastStream().map(CoreStatus.fromEvent);
-
-    _status = LastStream(ValueConnectableStream(Rx.merge([status, alerts])).autoConnect());
     try {
-      await helloClient.sayHello(HelloRequest(name: "test"));
-      loggy.info("core is already started!");
-    } catch (e) {
-      //core is not started yet
-
-      await methodChannel.invokeMethod("setup", {
-        "baseDir": directories.baseDir.path,
-        "workingDir": directories.workingDir.path,
-        "tempDir": directories.tempDir.path,
-        "grpcPort": portFront,
-        "mode": mode,
-        "debug": debug,
-      });
-      final res = await helloClient.sayHello(HelloRequest(name: "test"));
+      final helloClient = HelloClient(helloChannel);
+      final res = await helloClient.sayHello(HelloRequest(name: 'test'));
       loggy.info(res.toString());
+    } catch (e, st) {
+      loggy.error('gRPC hello failed', e, st);
+      await helloChannel.shutdown();
+      return 'gRPC hello failed: $e';
     } finally {
       unawaited(helloChannel.shutdown());
     }
 
-    // serverPublicKey = await methodChannel.invokeMethod<Uint8List>("get_grpc_server_public_key") ?? Uint8List.fromList([]);
-    // await methodChannel.invokeMethod(
-    //   "add_grpc_client_public_key",
-    //   {
-    //     "clientPublicKey": ascii.encode(CryptoUtils.encodeEcPublicKeyToPem(cert.publicKey as ECPublicKey)),
-    //   },
-    // );
-    // serverPublicKey = X509Utils.x509CertificateFromPem(String.fromCharCodes(serverPublicKey));
-    // var chanelOption = ChannelOptions(
-    //   credentials: MTLSChannelCredentials(serverPublicKey: serverPublicKey, clientPrivateKey: cert.privateKey as ECPrivateKey),
-    // );
     // setup runs again every time the app is resumed. The channels it replaces
     // used to stay open until their idle timeout, so each resume left one more
     // connection to the VPN extension, which has a tight memory cap on iOS.
-    // shutdown is graceful: calls still running on them finish first.
     final previousChannels = [_fgChannel, _bgChannel];
     _fgChannel = ClientChannel(
       '127.0.0.1',
       port: portFront,
-      options: ChannelOptions(credentials: channelOption),
+      options: ChannelOptions(credentials: _credentials),
     );
     _bgChannel = ClientChannel(
       '127.0.0.1',
       port: portBack,
-      options: ChannelOptions(credentials: channelOption),
+      options: ChannelOptions(credentials: _credentials),
     );
     fgClient = CoreClient(_fgChannel!);
     bgClient = CoreClient(_bgChannel!);
     for (final channel in previousChannels) {
       unawaited(channel?.shutdown());
     }
-    // await start("/sdcard/Android/data/app.hiddify.com/files/configs/cdc633e9-8cfc-4a67-948d-009f779a5c91.json", "hiddify");
-    return "";
+
+    // Tunnel can outlive the Flutter process; treat a live bg port as available.
+    if (await isPortOpen('127.0.0.1', portBack)) {
+      _isBgClientAvailable = true;
+    }
+    return '';
+  }
+
+  void _applyNativeStatusPayload(dynamic payload) {
+    if (payload is! Map) return;
+    try {
+      _managedStatus.add(CoreStatus.fromEvent(Map<String, dynamic>.from(payload)));
+    } catch (e) {
+      loggy.warning('native status payload: $e');
+    }
+  }
+
+  Future<ChannelCredentials> _buildCredentials() async {
+    if (!_useMtls) {
+      return const ChannelCredentials.insecure();
+    }
+
+    final serverCert = await methodChannel.invokeMethod<Uint8List>('get_grpc_server_public_key');
+    if (serverCert == null || serverCert.isEmpty) {
+      throw StateError('empty gRPC server certificate');
+    }
+
+    final mtls = MTLSChannelCredentials.fromPem(
+      serverCertificatePem: serverCert,
+      clientCertificatePem: _identity.certificatePem,
+      clientPrivateKeyPem: _identity.privateKeyPem,
+    );
+    // nothing is passed to the platform: the core and the platform service read the same identity
+    // from the private storage
+    return mtls;
   }
 
   @override
   Future<CoreStatus> setupBackground(String path, String name) async {
-    // if (!await waitUntilPort(portBack, false, stop)) return const CoreStatus.stopped(alert: CoreAlert.createService);
-    if (!await stop()) return const CoreStatus.stopped(alert: CoreAlert.createService);
+    // Stop any previous VPN gRPC server. A stuck port is logged but start is
+    // still attempted — Android waits out Stopping before the core's setup.
+    if (!await stop()) {
+      loggy.warning('previous background core still closing; starting anyway');
+    }
+    await _freeBackgroundPort();
     _status.clean();
-    await methodChannel.invokeMethod("start", {
-      "path": path,
-      "name": name,
-      "grpcPort": portBack,
-      "startBg": true,
-      "debug": _debug,
+    await methodChannel.invokeMethod('start', {
+      'path': path,
+      'name': name,
+      'grpcPort': portBack,
+      'startBg': true,
+      'debug': _debug,
     });
+    _startHangCheck?.cancel();
+    _startHangCheck = Timer(_startHangCheckAfter, _checkForHang);
 
     _isBgClientAvailable = true;
-    loggy.info("Waiting for starting core");
-    for (var i = 0; i < 20; i++) {
-      try {
-        final res = await _status.get(timeout: const Duration(seconds: 1));
-
-        switch (res) {
-          case CoreStarted() || CoreHotReloading():
-            break;
-          case CoreStopped():
-            if (res.alert != null) {
-              return res;
-            }
-
-          case CoreStopping():
-          // return res;
-          case CoreStarting():
-        }
-        await Future.delayed(const Duration(milliseconds: 200));
-      } on TimeoutException {
-        // just retry
-      }
+    loggy.info('Waiting for starting core');
+    final waitingSince = DateTime.now();
+    // The reply to "start" only means the service was asked to start; whether it did arrives
+    // later on the status stream. Wait for the first status that settles it: up, or stopped
+    // with a reason. On timeout the port check below decides.
+    try {
+      final res = await _status.get(
+        timeout: const Duration(seconds: 20),
+        where: (status) => switch (status) {
+          // the platform service is up: the core's own status takes over from here
+          CoreStarted() || CoreWaiting() || CoreNoAvailableProxies() || CoreHotReloading() => true,
+          CoreStopped(:final alert) => alert != null,
+          _ => false,
+        },
+      );
+      if (res is CoreStopped) return res;
+    } on TimeoutException {
+      loggy.warning('no start status from the service in 20 s');
     }
-    loggy.info("Waiting for starting core finished");
+    loggy.info('Waiting for starting core finished after ${DateTime.now().difference(waitingSince).inMilliseconds}ms');
 
     // DgadenVPN: give the core up to ~30 s to open its port. The original ~2 s
     // here was too short for slow Android TV boxes: the app gave up and stopped
     // a core that was still starting ("VPN connected", then "disconnected").
     if (!await waitUntilPort(portBack, true, null, maxTry: 150)) {
-      await _logServiceTrace();
       await stopMethodChannel();
-      return const CoreStatus.stopped(alert: CoreAlert.startService, message: "starting background core...");
+      return const CoreStatus.stopped(alert: CoreAlert.startService, message: 'starting background core...');
     }
+
     return const CoreStarted();
   }
 
-  /// DgadenVPN: when the VPN service did not come up, show how far it got.
-  /// The Android side writes each step to this file (ServiceTrace.kt).
-  Future<void> _logServiceTrace() async {
+  /// Moves the VPN's core to a free port when another program holds its port. This app's own core,
+  /// still closing after the stop just before, answers with this app's certificate and keeps the
+  /// port: on Android it runs in this process and is set up again where it listens. The new port is
+  /// saved before the start, so the platform service, a start by the system (Android's tile, iOS
+  /// On-Demand) and the next launch find it.
+  Future<void> _freeBackgroundPort() async {
+    final ports = _ports;
+    if (ports == null || !await isPortOpen('127.0.0.1', ports.back)) return;
+    if (await _answersAsOwnCore(ports.back)) return;
+    ports.back = await CorePorts.pick(MobileCorePorts.defaultBack);
+    await ports.save();
+    final previous = _bgChannel;
+    _bgChannel = ClientChannel(
+      '127.0.0.1',
+      port: ports.back,
+      options: ChannelOptions(credentials: _credentials),
+    );
+    bgClient = CoreClient(_bgChannel!);
+    unawaited(previous?.shutdown());
+  }
+
+  /// Whether the server on [port] accepts this app's credentials: with mTLS, only a core of this
+  /// app does. Without mTLS any hiddify-core answers, so no server counts as this app's.
+  Future<bool> _answersAsOwnCore(int port) async {
+    if (!_useMtls) return false;
+    final channel = ClientChannel(
+      '127.0.0.1',
+      port: port,
+      options: ChannelOptions(credentials: _credentials),
+    );
     try {
-      final dir = await getApplicationSupportDirectory();
-      final file = File('${dir.path}/dgaden_service_trace.txt');
-      if (!await file.exists()) {
-        loggy.error('VPN service did not start, and it left no trace (the start request never reached it)');
-        return;
-      }
-      final lines = (await file.readAsLines()).where((l) => l.trim().isNotEmpty).toList();
-      final last = lines.length > 25 ? lines.sublist(lines.length - 25) : lines;
-      loggy.error('VPN service did not start. Its last steps:\n${last.join('\n')}');
-    } catch (e) {
-      loggy.warning('could not read the VPN service trace', e);
+      await HelloClient(channel).sayHello(HelloRequest(name: 'test')).timeout(const Duration(seconds: 3));
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      unawaited(channel.shutdown());
     }
   }
 
   @override
   Future<bool> stop() async {
-    await stopMethodChannel();
-    if (!await waitUntilPort(portBack, false, null)) {
-      return false;
-    }
+    // Always ask the platform to stop: on iOS the tunnel can be up while the
+    // extension gRPC port is unreachable (new app process / mTLS key), and
+    // skipping disconnect left the VPN stuck in Settings.
+    // MethodChannel stop already waits until the VPN service reports Stopped
+    // (after Mobile.close), so only briefly poll the gRPC port.
+    // A stop that waits long is held by a start that hung: its report is ready by then.
+    _startHangCheck?.cancel();
+    final began = DateTime.now();
+    final slow = Timer(_hangCheckAfter, _checkForHang);
+    try {
+      await stopMethodChannel();
+      if (!await isPortOpen('127.0.0.1', portBack)) {
+        _isBgClientAvailable = false;
+        return true;
+      }
+      // another program holds the port (with mTLS only this app's core answers): nothing to wait
+      // for, the start moves the core off it
+      if (_useMtls && !await _answersAsOwnCore(portBack)) {
+        _isBgClientAvailable = false;
+        return true;
+      }
+      if (!await waitUntilPort(portBack, false, null)) {
+        loggy.warning('background port $portBack still open after stop');
+        _checkForHang();
+        // Platform stop finished; do not leave Disconnecting forever (#2395).
+        _isBgClientAvailable = false;
+        return true;
+      }
 
-    _isBgClientAvailable = false;
-    return true;
+      _isBgClientAvailable = false;
+      return true;
+    } finally {
+      if (slow.isActive) {
+        slow.cancel();
+        if (DateTime.now().difference(began) >= _leftBehindAfter) _checkForHang();
+      }
+    }
   }
 
   Future stopMethodChannel() async {
-    await methodChannel.invokeMethod("stop");
+    await methodChannel.invokeMethod('stop');
   }
 
   @override
@@ -195,19 +383,22 @@ class CoreInterfaceMobile extends CoreInterface with InfraLogger {
   }
 
   @override
+  bool get hasVpnProfile => true;
+
+  @override
   Future<bool> resetTunnel() async {
-    await methodChannel.invokeMethod("reset");
+    await methodChannel.invokeMethod('reset');
     return true;
   }
 
   @override
   Future<bool> isActiveFg() async {
-    return await isPortOpen("127.0.0.1", portFront);
+    return await isPortOpen('127.0.0.1', portFront);
   }
 
   @override
   Future<bool> isActiveBg() async {
-    return await isPortOpen("127.0.0.1", portBack);
+    return await isPortOpen('127.0.0.1', portBack);
   }
 }
 
@@ -218,7 +409,7 @@ Future<bool> waitUntilPort(
   int maxTry = 10,
 }) async {
   for (var i = 0; i < maxTry; i++) {
-    if (await isPortOpen("127.0.0.1", portNumber) == isOpen) {
+    if (await isPortOpen('127.0.0.1', portNumber) == isOpen) {
       return true;
     }
     if (callFunctionAfterEachFail != null) {

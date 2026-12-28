@@ -1,7 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/localization/translations.dart';
+import 'package:hiddify/core/notification/in_app_notification_controller.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 // // const permissions = [Permissions.CAMERA];
@@ -230,7 +233,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 //             ),
 //         actions: [
 //           IconButton(
-//             icon: const Icon(FluentIcons.flash_24_regular),
+//             icon: const Icon(Icons.bolt_outlined),
 //             tooltip: t.profile.add.qrScanner.torchSemanticLabel,
 //             onPressed: () => controller.toggleTorch(),
 //           ),
@@ -241,12 +244,12 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 //           //       switch (state) {
 //           //         case TorchState.off:
 //           //           return const Icon(
-//           //             FluentIcons.flash_off_24_regular,
+//           //             Icons.flash_off_rounded,
 //           //             color: Colors.grey,
 //           //           );
 //           //         case TorchState.on:
 //           //           return const Icon(
-//           //             FluentIcons.flash_24_regular,
+//           //             Icons.bolt_outlined,
 //           //             color: Colors.yellow,
 //           //           );
 //           //       }
@@ -256,7 +259,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 //           //   onPressed: () => controller.toggleTorch(),
 //           // ),
 //           IconButton(
-//             icon: const Icon(FluentIcons.camera_switch_24_regular),
+//             icon: const Icon(Icons.cameraswitch_outlined),
 //             tooltip: t.profile.add.qrScanner.facingSemanticLabel,
 //             onPressed: () => controller.switchCamera(),
 //           ),
@@ -292,7 +295,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 //                     const Padding(
 //                       padding: EdgeInsets.only(bottom: 8),
 //                       child: Icon(
-//                         FluentIcons.error_circle_24_regular,
+//                         Icons.error_outline_rounded,
 //                         color: Colors.white,
 //                       ),
 //                     ),
@@ -399,18 +402,42 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 //   }
 // }
 
-class QrCodeScannerDialog extends ConsumerWidget {
-  const QrCodeScannerDialog({super.key});
+class QrCodeScannerDialog extends HookConsumerWidget {
+  const QrCodeScannerDialog({super.key, this.hint});
+
+  /// Says which code to scan, under the camera view.
+  final String? hint;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = ref.read(translationsProvider).requireValue;
+    final controller = useMemoized(MobileScannerController.new);
+    useEffect(() => controller.dispose, [controller]);
+
+    // reads the QR code from an image file instead of the camera
+    Future<void> scanImage() async {
+      // No compression (file_picker's default is 30): it re-encodes the image into the public Pictures
+      // folder, which Android 10+ does not let the app write, and a blurred copy reads QR codes worse.
+      final picked = await FilePicker.pickFile(type: FileType.image);
+      final path = picked?.path;
+      if (path == null) return;
+      final capture = await controller.analyzeImage(path).catchError((_) => null);
+      final rawData = capture?.barcodes.firstOrNull?.rawValue;
+      if (!context.mounted) return;
+      if (rawData != null) {
+        context.pop(rawData);
+      } else {
+        ref.read(inAppNotificationControllerProvider).showErrorToast(t.dialogs.qrScanner.notFound);
+      }
+    }
+
     return Scaffold(
       body: SafeArea(
         child: Stack(
           alignment: Alignment.center,
           children: [
             MobileScanner(
+              controller: controller,
               placeholderBuilder: (context) => const Center(child: CircularProgressIndicator()),
               overlayBuilder: (context, constraints) => Container(
                 width: MediaQuery.of(context).size.width * 0.7,
@@ -437,6 +464,25 @@ class QrCodeScannerDialog extends ConsumerWidget {
                 // }
               },
             ),
+            if (hint case final hint?)
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: Container(
+                  margin: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    hint,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onPrimaryContainer),
+                  ),
+                ),
+              ),
             Align(
               alignment: AlignmentDirectional.topStart,
               child: Container(
@@ -448,6 +494,21 @@ class QrCodeScannerDialog extends ConsumerWidget {
                 child: IconButton(
                   onPressed: () => context.pop(),
                   icon: Icon(Icons.close, color: Theme.of(context).colorScheme.onPrimaryContainer),
+                  splashRadius: 24,
+                ),
+              ),
+            ),
+            Align(
+              alignment: AlignmentDirectional.topEnd,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(1000),
+                ),
+                margin: const EdgeInsets.all(8),
+                child: IconButton(
+                  onPressed: scanImage,
+                  icon: Icon(Icons.image_outlined, color: Theme.of(context).colorScheme.onPrimaryContainer),
                   splashRadius: 24,
                 ),
               ),

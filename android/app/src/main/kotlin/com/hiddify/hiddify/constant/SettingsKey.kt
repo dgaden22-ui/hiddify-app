@@ -4,6 +4,11 @@ object SettingsKey {
     private const val KEY_PREFIX = "flutter."
 
     const val SERVICE_MODE = "${KEY_PREFIX}service-mode"
+    const val KILL_SWITCH = "${KEY_PREFIX}kill-switch"
+    const val KILL_SWITCH_ALLOW_LAN = "${KEY_PREFIX}kill-switch-allow-lan"
+    const val KILL_SWITCH_HOLD = "${KEY_PREFIX}kill-switch-hold"
+    const val NETWORK_BONDING = "${KEY_PREFIX}network-bonding"
+    const val EXTERNAL_CONTROL = "${KEY_PREFIX}external_control"
     const val ACTIVE_CONFIG_PATH = "${KEY_PREFIX}active_config_path"
     const val ACTIVE_PROFILE_NAME = "${KEY_PREFIX}active_profile_name"
 
@@ -20,14 +25,15 @@ object SettingsKey {
     // cache
 
     const val STARTED_BY_USER = "${KEY_PREFIX}started_by_user"
+
+    // native only, no "flutter." prefix: the app clears started_by_user on its own on a failure
+    const val KILL_SWITCH_BLOCKED = "kill_switch_blocked"
     const val CONFIG_OPTIONS = "config_options_json"
 
-    const val START_CORE_ON_STARTING_SERVICE = "${KEY_PREFIX}starting_core_on_starting_service"
 
     const val WORKING_DIR = "working_dir"
     const val BASE_DIR = "base_dir"
     const val TMP_DIR = "tmp_dir"
 
     const val GRPC_PORT = "grpc_port"
-    const val GRPC_FLUTTER_PUBLIC_KEY = "grpc_flutter_public_key"
 }

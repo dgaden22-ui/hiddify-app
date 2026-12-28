@@ -33,26 +33,11 @@ public class MethodHandler: NSObject, FlutterPlugin {
         
         switch call.method {
         case "get_grpc_server_public_key":
-            result("")
-        case "add_grpc_client_public_key":
-            result("")
-        case "parse_config":
-            guard
-                let args = call.arguments as? [String:Any?],
-                let path = args["path"] as? String,
-                let tempPath = args["tempPath"] as? String,
-                let debug = (args["debug"] as? NSNumber)?.boolValue
-            else {
-                result(FlutterError(code: "INVALID_ARGS", message: nil, details: nil))
-                return
+            // Flutter calls handlers on the main thread; a call into the core never runs there
+            DispatchQueue.global(qos: .userInitiated).async {
+                let key = HiddifyCore.getServerPublicKey()
+                DispatchQueue.main.async { result(FlutterStandardTypedData(bytes: key)) }
             }
-            var error: NSError?
-            //MobileParse(path, tempPath, debug, &error)
-            if let error {
-                result(FlutterError(code: String(error.code), message: error.description, details: nil))
-                return
-            }
-            result("")
         case "change_hiddify_options":
             guard let options = call.arguments as? String else {
                 result(FlutterError(code: "INVALID_ARGS", message: nil, details: nil))
@@ -76,23 +61,24 @@ public class MethodHandler: NSObject, FlutterPlugin {
                     VPNConfig.shared.baseDir=baseDir
                     VPNConfig.shared.workingDir=workingDir
                     VPNConfig.shared.tempDir=tempDir
-                    var error: NSError?
-                    let opts = MobileSetupOptions()
-                    opts.basePath = baseDir
-                    opts.workingDir = workingDir
-                    opts.tempDir = tempDir
-                    opts.listen = "127.0.0.1:\(grpcPort)"
-                    opts.secret = ""
-                    opts.debug = false
-                    opts.mode = 4
-                    opts.fixAndroidStack = false
-                    MobileSetup(opts,
-                        nil,
-                        &error
+                    let opts = SetupOptions(
+                        basePath: baseDir,
+                        workingDir: workingDir,
+                        tempDir: tempDir,
+                        listen: "127.0.0.1:\(grpcPort)",
+                        secret: "",
+                        debug: false,
+                        mode: Int32(mode), // 1 = mTLS, 3/4 = insecure
+                        fixAndroidStack: false,
+                        memoryLimit: 0,
+                        lowMemory: false,
+                        appVersion: "",
+                        appMarketingVersion: ""
                     )
-                    
-                    if let error {
-                        result(FlutterError(code: String(error.code), message: error.localizedDescription, details: nil))
+                    do {
+                        try HiddifyCore.setup(opts)
+                    } catch {
+                        await mainResult(FlutterError(code: "SETUP", message: error.localizedDescription, details: nil))
                         return
                     }
                     do {
@@ -101,8 +87,18 @@ public class MethodHandler: NSObject, FlutterPlugin {
                         result(FlutterError(code: "SETUP", message: error.localizedDescription, details: nil))
                         return
                     }
-                    result(true)
+                    await mainResult(VPNManager.shared.statusPayload())
                 }
+        case "setup_vpn":
+            // Reload NE preferences and publish the live tunnel status (app relaunch / resume).
+            Task {
+                do {
+                    try await VPNManager.shared.setup()
+                    await mainResult(VPNManager.shared.statusPayload())
+                } catch {
+                    await mainResult(FlutterError(code: "SETUP", message: error.localizedDescription, details: nil))
+                }
+            }
         case "start":
             Task {
                 guard
@@ -117,16 +113,15 @@ public class MethodHandler: NSObject, FlutterPlugin {
                 VPNConfig.shared.activeConfigPath = path
                 VPNConfig.shared.activeProfileName = name
                 VPNConfig.shared.grpcServiceModePort=grpcPort
-                
-                var error: NSError?
-                //let configstr=MobileBuildConfig(path,&error) as String
-                if let error {
-                    await mainResult(FlutterError(code: String(error.code), message: error.description, details: nil))
-                    return
-                }
+                WidgetShared.saveStartedProfile(config: path)
+
                 do {
                     try await VPNManager.shared.setup()
-                    try await VPNManager.shared.connect(with: path, grpcServiceModePort: grpcPort, disableMemoryLimit: VPNConfig.shared.disableMemoryLimit)
+                    try await VPNManager.shared.connect(
+                        with: path,
+                        grpcServiceModePort: grpcPort,
+                        disableMemoryLimit: VPNConfig.shared.disableMemoryLimit
+                    )
                 } catch {
                     await mainResult(FlutterError(code: "SETUP_CONNECTION", message: error.localizedDescription, details: nil))
                     return
@@ -162,69 +157,31 @@ public class MethodHandler: NSObject, FlutterPlugin {
 //                await mainResult(true)
 //            }
         case "stop":
-            VPNManager.shared.disconnect()
-            result(true)
+            VPNManager.shared.disconnect {
+                DispatchQueue.main.async { result(true) }
+            }
+        case "set_kill_switch":
+            let args = call.arguments as? [String: Any]
+            Task {
+                await VPNManager.shared.setKillSwitch(
+                    on: args?["on"] as? Bool ?? false,
+                    allowLan: args?["allowLan"] as? Bool ?? true,
+                    applePush: args?["applePush"] as? Bool ?? false
+                )
+                await mainResult(true)
+            }
+        case "set_always_on":
+            guard let on = call.arguments as? Bool else {
+                result(FlutterError(code: "INVALID_ARGS", message: nil, details: nil))
+                return
+            }
+            Task {
+                await VPNManager.shared.setAlwaysOn(on)
+                await mainResult(true)
+            }
         case "reset":
             VPNManager.shared.reset()
             result(true)
-        case "url_test":
-            guard
-                let args = call.arguments as? [String:Any?]
-            else {
-                result(FlutterError(code: "INVALID_ARGS", message: nil, details: nil))
-                return
-            }
-            let group = args["groupTag"] as? String
-            FileManager.default.changeCurrentDirectoryPath(FilePath.sharedDirectory.path)
-            do {
-                try LibboxNewStandaloneCommandClient()?.urlTest(group)
-            } catch {
-                result(FlutterError(code: "URL_TEST", message: error.localizedDescription, details: nil))
-                return
-            }
-            result(true)
-        case "select_outbound":
-            guard
-                let args = call.arguments as? [String:Any?],
-                let group = args["groupTag"] as? String,
-                let outbound = args["outboundTag"] as? String
-            else {
-                result(FlutterError(code: "INVALID_ARGS", message: nil, details: nil))
-                return
-            }
-            FileManager.default.changeCurrentDirectoryPath(FilePath.sharedDirectory.path)
-            do {
-                try LibboxNewStandaloneCommandClient()?.selectOutbound(group, outboundTag: outbound)
-            } catch {
-                result(FlutterError(code: "SELECT_OUTBOUND", message: error.localizedDescription, details: nil))
-                return
-            }
-            result(true)
-        case "generate_config":
-            guard
-                let args = call.arguments as? [String:Any?],
-                let path = args["path"] as? String
-            else {
-                result(FlutterError(code: "INVALID_ARGS", message: nil, details: nil))
-                return
-            }
-            var error: NSError?
-//            let config = MobileBuildConfig(path, VPNConfig.shared.configOptions, &error)
-//            if let error {
-//                result(FlutterError(code: "BUILD_CONFIG", message: error.localizedDescription, details: nil))
-//                return
-//            }
-//            result(config)
-        case "generate_warp_config":
-            guard let args = call.arguments as? [String: Any],
-                  let licenseKey = args["license-key"] as? String,
-                  let accountId = args["previous-account-id"] as? String,
-                  let accessToken = args["previous-access-token"] as? String else {
-                result(FlutterError(code: "INVALID_ARGS", message: nil, details: nil))
-                return
-            }
-//            let warpConfig = MobileGenerateWarpConfig(licenseKey, accountId, accessToken, nil)
-//            result(warpConfig)
         default:
             result(FlutterMethodNotImplemented)
         }

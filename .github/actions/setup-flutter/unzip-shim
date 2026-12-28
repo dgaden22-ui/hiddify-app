@@ -1,0 +1,45 @@
+#!/bin/bash
+# Git Bash has no unzip. flutter-action calls: unzip -q -o ARCHIVE -d DEST
+#
+# Git's tar is GNU tar. On a cache miss the SDK zip lands in RUNNER_TEMP, which
+# is on D:, and GNU tar reads "D:\..." as a remote host:
+# "tar: Cannot connect to D: resolve failed".
+# Windows tar.exe is bsdtar: it extracts zip and accepts drive-letter paths.
+set -eu
+dest="."
+archive=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -d)
+      dest="$2"
+      shift 2
+      ;;
+    -*)
+      shift
+      ;;
+    *)
+      archive="$1"
+      shift
+      ;;
+  esac
+done
+if [[ -z "$archive" ]]; then
+  echo "unzip: archive required" >&2
+  exit 1
+fi
+mkdir -p "$dest"
+
+win_tar=""
+if command -v cygpath >/dev/null 2>&1; then
+  root="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")"
+  if [[ -x "$root/System32/tar.exe" ]]; then
+    win_tar="$root/System32/tar.exe"
+  fi
+fi
+
+if [[ -n "$win_tar" ]]; then
+  # cygpath -w yields "D:\...". Stop MSYS from rewriting that before tar.exe sees it.
+  MSYS2_ARG_CONV_EXCL='*' "$win_tar" -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$dest")"
+else
+  tar --force-local -xf "$archive" -C "$dest"
+fi

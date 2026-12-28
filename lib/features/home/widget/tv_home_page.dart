@@ -1,11 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/router/bottom_sheets/bottom_sheets_notifier.dart';
-import 'package:hiddify/core/router/dialog/dialog_notifier.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/home/widget/connection_button.dart';
@@ -32,12 +31,12 @@ class TvHomePage extends HookConsumerWidget {
     final t = ref.watch(translationsProvider).requireValue;
     final theme = Theme.of(context);
     final status = ref.watch(connectionNotifierProvider);
-    final profile = ref.watch(activeProfileProvider).valueOrNull;
-    final hasAnyProfile = ref.watch(hasAnyProfileProvider).valueOrNull ?? false;
+    final profile = ref.watch(activeProfileProvider).value;
+    final hasAnyProfile = ref.watch(hasAnyProfileProvider).value ?? false;
 
     final (label, color) = switch (status) {
-      AsyncData(value: Connected()) => (t.connection.connected, _connected),
-      AsyncData(value: Connecting()) => (t.connection.connecting, _busy),
+      AsyncData(value: Connected() || NoAvailableProxies()) => (t.connection.connected, _connected),
+      AsyncData(value: Connecting() || Waiting() || HotReloading()) => (t.connection.connecting, _busy),
       AsyncData(value: Disconnecting()) => (t.connection.disconnecting, _busy),
       AsyncData(value: Disconnected()) => (t.connection.tapToConnect, _off),
       AsyncError() => (t.connection.failed, _off),
@@ -45,7 +44,7 @@ class TvHomePage extends HookConsumerWidget {
     };
     final onConnect = switch (status) {
       AsyncData(value: Disconnected()) || AsyncError() => () => connectOrAddProfile(ref),
-      AsyncData(value: Connected()) => () => ref.read(connectionNotifierProvider.notifier).toggleConnection(),
+      AsyncData(value: Connected() || NoAvailableProxies() || Waiting() || Connecting()) => () => ref.read(connectionNotifierProvider.notifier).toggleConnection(),
       _ => null,
     };
 
@@ -100,23 +99,18 @@ class TvHomePage extends HookConsumerWidget {
                     runSpacing: 20,
                     alignment: WrapAlignment.center,
                     children: [
-                      _TvTile(
-                        icon: Icons.qr_code_2_rounded,
-                        title: t.pages.profiles.receive.title,
-                        onPressed: () => ref.read(dialogNotifierProvider.notifier).showReceiveFromPhone(),
-                      ),
                       if (hasAnyProfile)
                         _TvTile(
                           icon: Icons.list_alt_rounded,
                           title: t.pages.profiles.title,
                           onPressed: () => context.goNamed('profiles'),
-                        )
-                      else
-                        _TvTile(
-                          icon: Icons.add_rounded,
-                          title: t.pages.profiles.add,
-                          onPressed: () => ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile(),
                         ),
+                      // on a TV this opens with a QR code the phone scans to send a subscription
+                      _TvTile(
+                        icon: Icons.add_rounded,
+                        title: t.pages.profiles.add,
+                        onPressed: () => ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile(),
+                      ),
                       _TvTile(
                         icon: Icons.settings_rounded,
                         title: t.pages.settings.title,

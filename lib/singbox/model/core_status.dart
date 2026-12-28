@@ -11,17 +11,22 @@ sealed class CoreStatus with _$CoreStatus {
 
   const factory CoreStatus.stopped({CoreAlert? alert, String? message}) = CoreStopped;
   const factory CoreStatus.starting() = CoreStarting;
+  // the core is up but no ping works yet; a positive ping makes it started
+  const factory CoreStatus.waiting() = CoreWaiting;
+  // every proxy was tested and timed out; not an error. forwardingAdapter: the Windows network adapter
+  // whose IPv4 forwarding sends the core's own connections back into the VPN, when that is why
+  const factory CoreStatus.noAvailableProxies({String? forwardingAdapter}) = CoreNoAvailableProxies;
   const factory CoreStatus.started() = CoreStarted;
   const factory CoreStatus.stopping() = CoreStopping;
   // the running core applies a new config; the connection stays up
   const factory CoreStatus.hotReloading() = CoreHotReloading;
 
   factory CoreStatus.fromEvent(dynamic event) {
-    event = event as Map<String, dynamic>?;
-    switch (event?["status"]) {
+    final map = event as Map<String, dynamic>?;
+    switch (map?["status"]) {
       case "Stopped":
-        final alertstr = event?["alert"] as String?;
-        var msgStr = event?["message"] as String?;
+        final alertstr = map?["alert"] as String?;
+        var msgStr = map?["message"] as String?;
         var alert = CoreAlert.values.firstOrNullWhere((e) => alertstr?.toLowerCase() == e.name.toLowerCase());
         if ((alert == null) && (alertstr ?? "") != "") {
           msgStr = ((msgStr ?? "") != "") ? "$alertstr: $msgStr" : alertstr;
@@ -31,6 +36,10 @@ sealed class CoreStatus with _$CoreStatus {
 
       case "Starting":
         return const CoreStarting();
+      case "Waiting":
+        return const CoreWaiting();
+      case "NoAvailableProxies":
+        return const CoreNoAvailableProxies();
       case "Started":
         return const CoreStarted();
       case "Stopping":
@@ -68,6 +77,12 @@ sealed class CoreStatus with _$CoreStatus {
         return CoreStatus.stopped(alert: alert, message: event.message);
       case CoreStates.STARTING:
         return const CoreStarting();
+      case CoreStates.WAITING:
+        return const CoreWaiting();
+      case CoreStates.NO_AVAILABLE_PROXIES:
+        return CoreNoAvailableProxies(
+          forwardingAdapter: event.messageType == MessageType.EGRESS_FORWARDING_ON ? event.message : null,
+        );
       case CoreStates.STARTED:
         return const CoreStarted();
       case CoreStates.STOPPING:
@@ -94,6 +109,8 @@ sealed class CoreStatus with _$CoreStatus {
         CoreAlert.alreadyStarted ||
         CoreAlert.startFailed => ConnectionFailure.unexpected("${alert.name} - $message"),
 
+        CoreAlert.serviceLost => ConnectionFailure.serviceLost(message),
+
         _ => null,
       },
 
@@ -111,5 +128,7 @@ enum CoreAlert {
   startService,
   alreadyStarted,
   startFailed,
+  // a VPN that was up ended with the service it ran in (desktop VPN service crashed, hung or restarted)
+  serviceLost,
   unknown,
 }

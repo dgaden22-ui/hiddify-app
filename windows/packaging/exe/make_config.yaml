@@ -1,17 +1,20 @@
 app_id: 520EAEFA-76A5-41BE-BE27-BC796C4649F5
-publisher: Dgaden
+publisher_name: Dgaden
 publisher_url: https://github.com/dgaden22-ui/hiddify-app
 display_name: DgadenVPN
 executable_name: DgadenVPN.exe
 create_desktop_icon: true
 install_dir_name: "{autopf64}\\DgadenVPN"
 setup_icon_file: windows\runner\resources\app_icon.ico
+# The first locale is the setup's language when Windows' UI language matches none.
 locales:
-  - ar
   - en
+  - ar
   - es
+  - fa
   - fr
   - pt
   - ru
   - tr
+  - zh
 script_template: inno_setup.sas

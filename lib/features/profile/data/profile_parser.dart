@@ -3,18 +3,21 @@ import 'dart:io';
 
 import 'package:dartx/dartx.dart';
 import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:fpdart/fpdart.dart';
 import 'package:hiddify/core/db/db.dart';
-import 'package:hiddify/core/http_client/dio_http_client.dart';
 import 'package:hiddify/core/model/optional_range.dart';
 import 'package:hiddify/features/profile/data/profile_data_mapper.dart';
+import 'package:hiddify/features/profile/data/subscription_identity.dart';
+import 'package:hiddify/features/profile/model/download_problem.dart';
 import 'package:hiddify/features/profile/model/profile_entity.dart';
 import 'package:hiddify/features/profile/model/profile_failure.dart';
-import 'package:hiddify/features/settings/data/config_option_repository.dart';
+import 'package:hiddify/features/profile/model/profile_protection.dart';
+import 'package:hiddify/features/profile/model/received_subscription.dart';
+import 'package:hiddify/hiddifycore/generated/v2/hcore/hcore.pb.dart';
 import 'package:hiddify/singbox/model/singbox_config_enum.dart';
 import 'package:hiddify/singbox/model/singbox_proxy_type.dart';
 import 'package:hiddify/utils/utils.dart';
-import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:meta/meta.dart';
 
 /// parse profile subscription url and headers for data
@@ -33,6 +36,22 @@ import 'package:meta/meta.dart';
 /// since local profiles have no url. Every step treats a whitespace-only result
 /// as blank, so it falls through to the next step.
 
+/// Downloads a URL in the core with the user agent and headers given; [cancel] completing stops it.
+typedef CoreFetch =
+    Future<FetchUrlResponse> Function(String url, SubscriptionIdentity identity, {required Future<void> cancel});
+
+/// The user agent and device headers of a subscription request, as the settings have them now.
+typedef SubscriptionIdentityReader = Future<SubscriptionIdentity> Function();
+
+/// Told that a download attempt failed with [failure] and attempt [next] of [of] begins.
+typedef DownloadRetryCallback = void Function(ProfileDownloadFailure failure, int next, int of);
+
+/// Told what the server sent for a subscription, before it is read: its body and its headers.
+typedef ReceivedCallback = void Function(ReceivedSubscription received);
+
+/// The longest update interval a subscription can ask for, in hours: a year.
+const maxUpdateIntervalHours = 24 * 365;
+
 class ProfileParser with InfraLogger {
   // Synthetic sentinel assigned to `total` for "unlimited" traffic (subscription-userinfo total=0 or
   // missing). It MUST stay above the 10 TB "unlimited" threshold the UI uses to decide whether to show
@@ -41,14 +60,64 @@ class ProfileParser with InfraLogger {
   // See https://github.com/hiddify/hiddify-app/issues/1974 . 1000 TiB.
   static const infiniteTrafficThreshold = 1_099_511_627_776_000;
   static const infiniteTimeThreshold = 92_233_720_368;
+
+  // 2001-09-09, in seconds. `expire` is a UNIX timestamp; a smaller value cannot be a real expiry
+  // (a panel that sends a duration such as `expire=7` produces one), so it is read as unknown.
+  static const minimumExpireTimestamp = 1_000_000_000;
   static const allowedOverrideConfigs = [
+    'ipv6-mode',
     'connection-test-url',
+    'ipinfo-url',
     'direct-dns-address',
     'remote-dns-address',
     'tls-tricks',
     'chain-status',
     'extra-security',
+    'keep-top',
+    'keep-top-quick',
+    'keep-top-first-found',
+    'keep-top-countries',
+    'keep-top-protocols',
+    'keep-top-transports',
+    'keep-top-security',
+    'keep-top-max-ping',
+    'keep-top-pinned',
+    'keep-tags',
+    ...filterKeys,
+    'block-quic',
   ];
+
+  /// The core's keys of a profile's filter (hiddify-core config.FilteredProxies): the user's alone.
+  static const filterKeys = [
+    'keep-names',
+    'drop-names',
+    'keep-protocols',
+    'drop-protocols',
+    'keep-countries',
+    'drop-countries',
+    'drop-insecure',
+    'drop-duplicates',
+  ];
+
+  /// The core's keys for the profile's filter in [userOverride] (hiddify-core config.FilteredProxies):
+  /// only the rules that are set, the name patterns without blank ones.
+  static Map<String, dynamic> filterOverride(UserOverride? userOverride) {
+    List<String> patterns(List<String>? values) => [
+      for (final value in values ?? const <String>[])
+        if (value.trim().isNotEmpty) value.trim(),
+    ];
+    return {
+      if (patterns(userOverride?.keepNames) case final names when names.isNotEmpty) 'keep-names': names,
+      if (patterns(userOverride?.dropNames) case final names when names.isNotEmpty) 'drop-names': names,
+      if (userOverride?.keepProtocols case final protocols? when protocols.isNotEmpty) 'keep-protocols': protocols,
+      if (userOverride?.dropProtocols case final protocols? when protocols.isNotEmpty) 'drop-protocols': protocols,
+      if (userOverride?.keepCountries case final countries? when countries.isNotEmpty) 'keep-countries': countries,
+      if (userOverride?.dropCountries case final countries? when countries.isNotEmpty) 'drop-countries': countries,
+      if (userOverride?.dropInsecure ?? false) 'drop-insecure': true,
+      if (userOverride?.dropDuplicates ?? false) 'drop-duplicates': true,
+    };
+  }
+
   static const allowedProfileHeaders = [
     'profile-title',
     'content-disposition',
@@ -56,14 +125,30 @@ class ProfileParser with InfraLogger {
     'profile-update-interval',
     'support-url',
     'profile-web-page-url',
+    'ipinfo-url',
+    'connection-test-url',
     'extra-security',
     'fragment',
+    'keep-top',
+    'block-quic',
+    'serverless',
   ];
 
-  final Ref _ref;
-  final DioHttpClient _httpClient;
+  /// The app's user agent, sent when no settings were given.
+  final String _userAgent;
 
-  ProfileParser({required Ref ref, required DioHttpClient httpClient}) : _ref = ref, _httpClient = httpClient;
+  /// Every download is made in the core.
+  final CoreFetch _coreFetch;
+  final SubscriptionIdentityReader? _identity;
+
+  ProfileParser({required String userAgent, required CoreFetch coreFetch, SubscriptionIdentityReader? identity})
+    : _userAgent = userAgent,
+      _coreFetch = coreFetch,
+      _identity = identity;
+
+  /// The app's user agent and no headers when no settings were given.
+  Future<SubscriptionIdentity> _readIdentity() async =>
+      await _identity?.call() ?? SubscriptionIdentity(userAgent: _userAgent);
   TaskEither<ProfileFailure, ProfileEntriesCompanion> addLocal({
     required String id,
     required String content,
@@ -95,10 +180,12 @@ class ProfileParser with InfraLogger {
     required String tempFilePath,
     required UserOverride? userOverride,
     CancelToken? cancelToken,
-  }) => _downloadProfile(url, tempFilePath, cancelToken).flatMap(
+    DownloadRetryCallback? onRetry,
+    ReceivedCallback? onReceived,
+  }) => _downloadProfile(url, tempFilePath, cancelToken, onRetry).flatMap(
     (remoteHeaders) =>
         TaskEither.fromEither(
-          populateHeaders(content: File(tempFilePath).readAsStringSync(), remoteHeaders: remoteHeaders),
+          populateHeaders(content: _received(tempFilePath, remoteHeaders, onReceived), remoteHeaders: remoteHeaders),
         ).flatMap(
           (populatedHeaders) => _expandLinksInFile(tempFilePath, cancelToken).flatMap(
             (_) => TaskEither.fromEither(
@@ -123,10 +210,12 @@ class ProfileParser with InfraLogger {
     required RemoteProfileEntity rp,
     required String tempFilePath,
     CancelToken? cancelToken,
-  }) => _downloadProfile(rp.url, tempFilePath, cancelToken).flatMap(
+    DownloadRetryCallback? onRetry,
+    ReceivedCallback? onReceived,
+  }) => _downloadProfile(rp.url, tempFilePath, cancelToken, onRetry).flatMap(
     (remoteHeaders) =>
         TaskEither.fromEither(
-          populateHeaders(content: File(tempFilePath).readAsStringSync(), remoteHeaders: remoteHeaders),
+          populateHeaders(content: _received(tempFilePath, remoteHeaders, onReceived), remoteHeaders: remoteHeaders),
         ).flatMap(
           (populatedHeaders) => _expandLinksInFile(tempFilePath, cancelToken).flatMap(
             (_) => TaskEither.fromEither(
@@ -139,6 +228,14 @@ class ProfileParser with InfraLogger {
         ),
   );
 
+  /// The downloaded body as text; [onReceived] is told the body and [headers] as they came, before
+  /// the links in the body are expanded in the same file.
+  static String _received(String tempFilePath, Map<String, dynamic> headers, ReceivedCallback? onReceived) {
+    final body = File(tempFilePath).readAsBytesSync();
+    onReceived?.call(ReceivedSubscription(body: body, headers: Map.of(headers)));
+    return utf8.decode(body, allowMalformed: true);
+  }
+
   Either<ProfileFailure, ProfileEntriesCompanion> offlineUpdate({
     required ProfileEntity profile,
     required String tempFilePath,
@@ -149,35 +246,74 @@ class ProfileParser with InfraLogger {
       )
       .flatMap((profEntity) => Either.tryCatch(() => profEntity.toUpdateEntry(), ProfileFailure.unexpected));
 
+  /// The attempts at a download whose failure may pass, such as a timeout; one that will not, such as a
+  /// 404, is not tried again.
+  /// The detail of a download that failed because the core could not be asked, which says nothing about the link.
+  static const coreUnavailable = 'core: unavailable';
+
+  static const downloadAttempts = 2;
+  static const _retryDelay = Duration(seconds: 1);
+
+  /// Downloads the subscription, trying again once after a failure that may pass; [onRetry] is told
+  /// before the next attempt, for the user to see why it takes longer.
   TaskEither<ProfileFailure, Map<String, dynamic>> _downloadProfile(
     String url,
     String tempFilePath,
     CancelToken? cancelToken,
+    DownloadRetryCallback? onRetry,
   ) => TaskEither.tryCatch(() async {
-    // if (url.startsWith("http://"))
-    //   throw const ProfileFailure.invalidUrl('HTTP is not supported. Please use HTTPS for secure connection.');
-
-    final rs = await _httpClient
-        .download(
-          url.trim(),
-          tempFilePath,
-          cancelToken: cancelToken,
-          userAgent: _ref.read(ConfigOptions.useXrayCoreWhenPossible)
-              ? _httpClient.userAgent.replaceAll("HiddifyNext", "HiddifyNextX")
-              : null,
-        )
-        .catchError((err) {
-          if (CancelToken.isCancel(err as DioException)) {
-            throw const ProfileFailure.cancelByUser('HTTP request for getting profile content canceled by user.');
-          }
-          throw err;
-        });
-    // fixing headers before return
-    return rs.headers.map.map((key, value) {
-      if (value.length == 1) return MapEntry(key, value.first);
-      return MapEntry(key, value);
-    });
+    final token = cancelToken ?? CancelToken();
+    for (var attempt = 1; ; attempt++) {
+      try {
+        return await _downloadOnce(url, tempFilePath, token);
+      } on ProfileDownloadFailure catch (failure) {
+        if (attempt >= downloadAttempts || !failure.problem.mayPass) rethrow;
+        onRetry?.call(failure, attempt + 1, downloadAttempts);
+        await Future.any([Future<void>.delayed(_retryDelay), token.whenCancel]);
+        if (token.isCancelled) throw _cancelled;
+      }
+    }
   }, (err, st) => err is ProfileFailure ? err : ProfileFailure.unexpected(err, st));
+
+  static const _cancelled = ProfileFailure.cancelByUser('HTTP request for getting profile content canceled by user.');
+
+  /// One attempt: downloads the subscription in the core, with the TLS handshake of Chrome, which
+  /// some networks let through when they drop other clients, and again with the ClientHello
+  /// fragmented, or from a mirror for a file on GitHub, when the direct download gets no answer.
+  /// A failure says why, with what the core met as its detail.
+  Future<Map<String, dynamic>> _downloadOnce(String url, String tempFilePath, CancelToken token) async {
+    final link = url.trim();
+    final identity = await _readIdentity();
+    final FetchUrlResponse rs;
+    try {
+      rs = await _coreFetch(link, identity, cancel: token.whenCancel.then((_) {}));
+    } catch (err) {
+      if (token.isCancelled) throw _cancelled;
+      // the core could not be asked: this says nothing about the server
+      loggy.warning('core download of the profile failed: $err');
+      throw const ProfileFailure.download(DownloadProblem.unknown, detail: ProfileParser.coreUnavailable);
+    }
+    if (token.isCancelled) throw _cancelled;
+    if (DownloadProblem.ofCore(rs) case final problem?) {
+      final hasStatus = rs.error == FetchUrlError.FETCH_URL_ERROR_NONE;
+      final detail = 'core: ${hasStatus ? 'HTTP ${rs.statusCode}' : rs.errorDetail}';
+      loggy.warning('profile download failed: ${problem.name}; $detail');
+      throw ProfileFailure.download(problem, statusCode: hasStatus ? rs.statusCode : null, detail: detail);
+    }
+    if (rs.via.isNotEmpty && rs.via != 'direct') loggy.info('profile downloaded ${rs.via}');
+    await File(tempFilePath).writeAsBytes(rs.body, flush: true);
+    return _flattenHeaders({
+      for (final header in rs.headers)
+        header.name: [
+          for (final h in rs.headers)
+            if (h.name == header.name) h.value,
+        ],
+    });
+  }
+
+  /// A header with one value as a string, with more as a list.
+  static Map<String, dynamic> _flattenHeaders(Map<String, List<String>> headers) =>
+      headers.map((key, value) => MapEntry(key, value.length == 1 ? value.first : value));
 
   /// Replaces every subscription link line in [text] with the content it points to.
   ///
@@ -188,6 +324,8 @@ class ProfileParser with InfraLogger {
 
     final results = List<String?>.filled(lines.length, null);
     int index = 0;
+    // the links in a subscription are subscriptions too, of the same provider or another
+    final identity = await _readIdentity();
 
     Future<void> worker() async {
       while (true) {
@@ -203,17 +341,13 @@ class ProfileParser with InfraLogger {
         }
 
         try {
-          final response = await _httpClient.get<String>(
-            line.trimRight(),
-            cancelToken: cancelToken,
-            userAgent: _ref.read(ConfigOptions.useXrayCoreWhenPossible)
-                ? _httpClient.userAgent.replaceAll('HiddifyNext', 'HiddifyNextX')
-                : null,
-            responseType: ResponseType.plain,
-          );
-          results[currentIndex] = (response.data ?? '').trim();
+          final link = line.trimRight();
+          final response = await _coreFetch(link, identity, cancel: cancelToken.whenCancel.then((_) {}));
+          if (cancelToken.isCancelled) return;
+          if (DownloadProblem.ofCore(response) case final problem?) throw StateError(problem.name);
+          results[currentIndex] = utf8.decode(response.body, allowMalformed: true).trim();
         } catch (err) {
-          if (err is DioException && CancelToken.isCancel(err)) return;
+          if (cancelToken.isCancelled) return;
           // the full url carries the user's token, so only the host is logged
           loggy.warning(
             'dropped an inner subscription link that failed to download: ${Uri.tryParse(line.trimRight())?.host}',
@@ -299,8 +433,9 @@ class ProfileParser with InfraLogger {
   /// Tolerant of real-world noise: a segment without a `key=value` pair (a
   /// stray `;;`, a trailing `;`, or a malformed token) is skipped instead of
   /// throwing and failing the whole profile parse. Values may be decimals and
-  /// are truncated to int. `upload` and `download` are required; a missing or
-  /// `0` `total`/`expire` is treated as "unlimited".
+  /// are truncated to int. `upload` and `download` are required; a missing,
+  /// `0` or unreadable `total`/`expire` is treated as "unlimited", and so is an
+  /// `expire` past [infiniteTimeThreshold] or below [minimumExpireTimestamp].
   static SubscriptionInfo? _parseSubscriptionInfo(String subInfoStr) {
     final map = <String, int?>{};
     for (final segment in subInfoStr.split(';')) {
@@ -308,11 +443,18 @@ class ProfileParser with InfraLogger {
       if (parts.length < 2) continue;
       final key = parts.first.trim();
       if (key.isEmpty) continue;
-      map[key] = num.tryParse(parts[1].trim())?.toInt();
+      // NaN, infinity and negatives count as unreadable: toInt() throws on the first two.
+      final value = num.tryParse(parts[1].trim());
+      map[key] = (value == null || !value.isFinite || value < 0) ? null : value.toInt();
     }
     if (map case {"upload": final upload?, "download": final download?, "total": final total, "expire": var expire}) {
       final total1 = (total == null || total == 0) ? infiniteTrafficThreshold + 1 : total;
-      expire = (expire == null || expire == 0) ? infiniteTimeThreshold : expire;
+      // An expiry past the threshold is no expiry; it may also be beyond what DateTime holds.
+      // One below [minimumExpireTimestamp] is no instant either (e.g. a duration such as `expire=7`):
+      // it is unknown, like an unreadable value, not a 1970 date that would show "Expired".
+      expire = (expire != null && expire >= minimumExpireTimestamp && expire <= infiniteTimeThreshold)
+          ? expire
+          : infiniteTimeThreshold;
       return SubscriptionInfo(
         upload: upload,
         download: download,
@@ -349,6 +491,20 @@ class ProfileParser with InfraLogger {
     return '';
   }
 
+  /// Decode the value of a `profile-title: base64:<value>` header.
+  ///
+  /// Accepts the value without `=` padding, which some servers send. Returns ''
+  /// when it is not valid base64 or not UTF-8, so the name falls through to the
+  /// next source instead of failing the whole profile parse.
+  @visibleForTesting
+  static String decodeBase64Title(String value) {
+    try {
+      return utf8.decode(base64.decode(base64.normalize(value.trim()))).trim();
+    } on FormatException {
+      return '';
+    }
+  }
+
   @visibleForTesting
   static Either<ProfileFailure, ProfileEntity> parse({required String tempFilePath, required ProfileEntity profile}) =>
       Either.tryCatch(() {
@@ -360,7 +516,7 @@ class ProfileParser with InfraLogger {
 
         if (headers['profile-title'] case final String titleHeader when name.isBlank) {
           if (titleHeader.startsWith("base64:")) {
-            name = utf8.decode(base64.decode(titleHeader.replaceFirst("base64:", "")));
+            name = decodeBase64Title(titleHeader.replaceFirst("base64:", ""));
           } else {
             name = titleHeader.trim();
           }
@@ -368,11 +524,15 @@ class ProfileParser with InfraLogger {
         if (headers['content-disposition'] case final String contentDispositionHeader when name.isBlank) {
           name = filenameFromContentDisposition(contentDispositionHeader);
         }
-        if (profile case RemoteProfileEntity(:final url)) {
-          if (Uri.parse(url).fragment case final fragment when name.isBlank) {
+        if (profile case RemoteProfileEntity(:final url) when !isEncryptedLink(url)) {
+          final uri = Uri.parse(url);
+          if (uri.fragment case final fragment when name.isBlank) {
             name = fragment;
           }
-          if (url.split("/").lastOrNull case final part? when name.isBlank) {
+          // a link without a path ends with its host, and the user name and password before it
+          // (https://user:pass@host): a password is not shown as the name
+          final shown = uri.userInfo.isEmpty ? url : uri.replace(userInfo: '').toString();
+          if (shown.split("/").lastOrNull case final part? when name.isBlank) {
             final pattern = RegExp(r"\.(json|yaml|yml|txt)[\s\S]*");
             name = part.replaceFirst(pattern, "");
           }
@@ -399,9 +559,10 @@ class ProfileParser with InfraLogger {
         if (headers['profile-update-interval'] case final String updateIntervalStr
             when options == null && !isAutoUpdateDisable) {
           // Convention: a positive integer number of hours. Ignore anything else
-          // (a decimal, garbage, or <= 0) instead of failing the whole parse.
+          // (a decimal, garbage, or <= 0) instead of failing the whole parse. At most a year: a
+          // larger number overflowed the Duration into a wrong, even negative, interval.
           if (int.tryParse(updateIntervalStr.trim()) case final hours? when hours > 0) {
-            options = ProfileOptions(updateInterval: Duration(hours: hours));
+            options = ProfileOptions(updateInterval: Duration(hours: hours.clamp(1, maxUpdateIntervalHours)));
           }
         }
 
@@ -419,6 +580,7 @@ class ProfileParser with InfraLogger {
         if (headers['support-url'] case final String profileSupportUrl when isUrl(profileSupportUrl)) {
           supportUrl = profileSupportUrl;
         }
+        // `ipinfo-url` stays in populatedHeaders only (not a dedicated column).
 
         return profile.map(
           remote: (rp) => rp.copyWith(
@@ -437,6 +599,10 @@ class ProfileParser with InfraLogger {
     if (content.contains("[Interface]")) {
       return ProxyType.wireguard.label;
     }
+    // a .ovpn file: its certificate inline (or the server's pinned, peer-fingerprint), and the server it connects to
+    if ((content.contains('<ca>') || content.contains('peer-fingerprint')) && RegExp(r'^\s*remote\s', multiLine: true).hasMatch(content)) {
+      return 'OpenVPN';
+    }
     final lines = content.split('\n');
     String? name;
     for (final line in lines) {
@@ -450,6 +616,8 @@ class ProfileParser with InfraLogger {
         'vless' => fragment ?? ProxyType.vless.label,
         'trojan' => fragment ?? ProxyType.trojan.label,
         'tuic' => fragment ?? ProxyType.tuic.label,
+        'juicity' => fragment ?? ProxyType.juicity.label,
+        'sq' || 'shadowquic' => fragment ?? ProxyType.shadowquic.label,
         'hy2' || 'hysteria2' => fragment ?? ProxyType.hysteria2.label,
         'hy' || 'hysteria' => fragment ?? ProxyType.hysteria.label,
         'ssh' => fragment ?? ProxyType.ssh.label,
@@ -458,6 +626,7 @@ class ProfileParser with InfraLogger {
         'shadowtls' => fragment ?? ProxyType.shadowtls.label,
         'mieru' => fragment ?? ProxyType.mieru.label,
         'warp' => fragment ?? ProxyType.warp.label,
+        'ovpn' => fragment ?? 'OpenVPN',
         // any other link (psiphon://, anytls://, naive+https://, ...): its name, else its scheme
         final scheme when scheme.isNotEmpty && line.trimLeft().startsWith('$scheme://') =>
           fragment ?? _schemeLabel(scheme),
@@ -477,17 +646,9 @@ class ProfileParser with InfraLogger {
   }
 
   static String profileOverrideHelper({required ProfileEntriesCompanion profile}) {
-    final populatedHeaders = profile.populatedHeaders.value;
-
-    Map<String, dynamic>? mPopulatedHeaders;
-    if (populatedHeaders != null) {
-      final m = jsonDecode(populatedHeaders) as Map;
-      mPopulatedHeaders = m.cast<String, dynamic>();
-    }
-
     return ProfileParser.profileOverride(
-      populatedHeaders: mPopulatedHeaders,
-      userOverride: UserOverride.fromStr(profile.userOverride.value),
+      populatedHeaders: decodeProfileHeaders(profile.populatedHeaders.value),
+      userOverride: decodeUserOverride(profile.userOverride.value),
     );
   }
 
@@ -502,9 +663,88 @@ class ProfileParser with InfraLogger {
     final trimmed = value.trim();
     for (final mode in ChainMode.values) {
       if (mode.isProfile()) continue;
-      if (mode.key == trimmed) return mode;
+      // a subscription calls it "warp"; the core's key for it is "warp_auto"
+      if (mode.key == trimmed || (mode.isWarp() && trimmed == 'warp')) return mode;
     }
     return null;
+  }
+
+  /// How many proxies run, the fastest, when neither the user nor the subscription says.
+  static const keepTopDefault = 5;
+
+  /// A `keep-top` header: how many proxies to keep running, or -1 for all. Anything else is no
+  /// header at all.
+  static int? keepTopHeader(String? value) {
+    final keepTop = int.tryParse(value?.trim() ?? '');
+    if (keepTop == null || (keepTop < 1 && keepTop != -1)) return null;
+    return keepTop;
+  }
+
+  /// A `block-quic` header: `false`, `0` or `off` turns blocking off for the subscription's servers
+  /// (some need QUIC through the proxy). Anything else is no header at all: whether it is on is the
+  /// user's choice.
+  @visibleForTesting
+  static bool blockQuicOffHeader(String? value) => switch (value?.trim().toLowerCase()) {
+    'false' || '0' || 'off' => true,
+    _ => false,
+  };
+
+  /// A `connection-test-url` header: an absolute http(s) URL, trimmed; anything else is no header.
+  @visibleForTesting
+  static String? connectionTestUrlHeader(String? value) {
+    final url = Uri.tryParse(value?.trim() ?? '');
+    if (url == null || !(url.isScheme('http') || url.isScheme('https')) || url.host.isEmpty) return null;
+    return url.toString();
+  }
+
+  /// A `serverless` header: only `true` or `1` marks the profile as serverless only (its proxies connect
+  /// straight to the sites, with no server between). Anything else is no header at all.
+  static bool serverlessHeader(Object? value) => switch (value?.toString().trim().toLowerCase()) {
+    'true' || '1' => true,
+    _ => false,
+  };
+
+  /// Whether [stored], the config the core stored for a profile, is serverless only: it has proxies, every one
+  /// a direct outbound, and at least one hides its traffic from the filter (a finalmask or a TLS fragment).
+  /// A plain direct connection alone is not serverless; a WireGuard or WARP endpoint is a server. Null when
+  /// the config can not be read as sing-box JSON (an encrypted one).
+  @visibleForTesting
+  static bool? isServerlessConfig(String stored) {
+    Object? decoded;
+    try {
+      decoded = jsonDecode(stored);
+    } on FormatException {
+      return null;
+    }
+    if (decoded is! Map<String, dynamic>) return null;
+    final outbounds = decoded['outbounds'];
+    if (outbounds is! List<dynamic>) return null;
+    if (decoded['endpoints'] case final List<dynamic> endpoints when endpoints.isNotEmpty) return false;
+    var masked = false;
+    for (final outbound in outbounds) {
+      if (outbound is! Map<String, dynamic> || outbound['type'] != 'direct') return false;
+      final finalMask = outbound['finalmask'];
+      final fragment = outbound['tls_fragment'];
+      if ((finalMask is Map && finalMask.isNotEmpty) || (fragment is Map && fragment['enabled'] == true)) {
+        masked = true;
+      }
+    }
+    return masked;
+  }
+
+  /// [entry] with its `serverless` header: true when [stored], the config the core stored for it, is
+  /// serverless only, removed when it is not. The subscription's own `serverless` header counts only for a
+  /// config that can not be read (an encrypted one). The profile list shows a small mark for it. An entry
+  /// that does not set its headers is left as it is.
+  static ProfileEntriesCompanion withServerless(ProfileEntriesCompanion entry, String stored) {
+    if (!entry.populatedHeaders.present) return entry;
+    final headers = Map<String, dynamic>.from(decodeProfileHeaders(entry.populatedHeaders.value) ?? {});
+    if (isServerlessConfig(stored) ?? serverlessHeader(headers['serverless'])) {
+      headers['serverless'] = true;
+    } else {
+      headers.remove('serverless');
+    }
+    return entry.copyWith(populatedHeaders: Value(jsonEncode(headers)));
   }
 
   /// Build the `tls-tricks` map from a subscription `fragment` header.
@@ -536,6 +776,18 @@ class ProfileParser with InfraLogger {
     // keys, so these string values must not leak through unchanged.
     final fragmentInput = headers.remove('fragment')?.toString();
     final extraSecurityInput = headers.remove('extra-security')?.toString();
+    final keepTopInput = headers.remove('keep-top')?.toString();
+    final blockQuicInput = headers.remove('block-quic')?.toString();
+    // the user's choices only, never a subscription's
+    headers.remove('keep-top-quick');
+    headers.remove('keep-top-first-found');
+    headers.remove('keep-top-countries');
+    headers.remove('keep-top-protocols');
+    headers.remove('keep-top-transports');
+    headers.remove('keep-top-security');
+    headers.remove('keep-top-max-ping');
+    headers.remove('keep-top-pinned');
+    filterKeys.forEach(headers.remove);
 
     // extra-security: exactly one documented mode. The app's own setting takes
     // precedence over the subscription; an unrecognised value is ignored.
@@ -554,6 +806,58 @@ class ProfileParser with InfraLogger {
     } else if (fragmentTricks(fragmentInput) case final tricks?) {
       headers['tls-tricks'] = tricks;
     }
+
+    // block-quic: the subscription can only turn it off (ConfigOptionRepository.keepOwnBlockQuic)
+    if (blockQuicOffHeader(blockQuicInput)) {
+      headers['block-quic'] = false;
+    }
+
+    // connection-test-url: the subscription can name the URL its proxies are tested with, e.g. a
+    // site that is blocked, so a profile that only reaches some sites does not test as working.
+    // Only an http(s) URL is kept.
+    if (connectionTestUrlHeader(headers.remove('connection-test-url')?.toString()) case final url?) {
+      headers['connection-test-url'] = url;
+    }
+
+    // keep-top: the user's choice, else the subscription's, else the fastest few; -1 runs every proxy
+    headers['keep-top'] = userOverride?.keepTop ?? keepTopHeader(keepTopInput) ?? keepTopDefault;
+    // keep-top-quick: picks the fastest without testing every proxy, unless the user turned it off
+    if (userOverride?.keepTopQuick ?? true) {
+      headers['keep-top-quick'] = true;
+    }
+    // keep-top-first-found: the pick ends once keep-top proxies answer, if the user turned it on
+    if (userOverride?.keepTopFirstFound ?? false) {
+      headers['keep-top-first-found'] = true;
+    }
+    // keep-top-countries: only proxies of these countries are kept
+    if (userOverride?.keepTopCountries case final countries? when countries.isNotEmpty) {
+      headers['keep-top-countries'] = countries;
+    }
+    // keep-top-protocols, keep-top-transports: only proxies of these protocols and transports run
+    if (userOverride?.keepTopProtocols case final protocols? when protocols.isNotEmpty) {
+      headers['keep-top-protocols'] = protocols;
+    }
+    if (userOverride?.keepTopTransports case final transports? when transports.isNotEmpty) {
+      headers['keep-top-transports'] = transports;
+    }
+    // keep-top-security: only proxies of this security run (reality, tls, none)
+    if (userOverride?.keepTopSecurity case final security? when security.isNotEmpty) {
+      headers['keep-top-security'] = security;
+    }
+    // keep-top-max-ping: keep top keeps only the proxies that answer within it, the slower ones rest
+    if (userOverride?.keepTopMaxPing case final ping? when ping > 0) {
+      headers['keep-top-max-ping'] = ping;
+    }
+    // keep-top-pinned: the proxies the user keeps loaded, beside the fastest
+    if (userOverride?.keepTopPinned case final pinned? when pinned.isNotEmpty) {
+      headers['keep-top-pinned'] = pinned;
+    }
+    // keep-tags: the proxies the user chose run, and only them, while any is still in the profile
+    if (userOverride?.keepTags case final tags? when tags.isNotEmpty) {
+      headers['keep-tags'] = tags;
+    }
+    // the profile's filter, the user's alone: which proxies run, each time the config is built
+    headers.addAll(filterOverride(userOverride));
 
     headers.removeWhere(
       (key, value) => !allowedOverrideConfigs.contains(key) || value == null || value.toString().isEmpty,

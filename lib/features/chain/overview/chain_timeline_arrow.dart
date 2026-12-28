@@ -1,15 +1,17 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class ChainTimelineArrow extends StatelessWidget {
   final bool showArrow;
 
   const ChainTimelineArrow({super.key, this.showArrow = true});
 
+  /// Where `ChainTimeline` puts the arrow: its distance from the start edge, and its width.
+  static const double start = 8.5 + 8; // 8 = ChainTimelineHeader.inset
+  static const double width = 12;
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 12,
-      margin: const EdgeInsetsDirectional.only(start: 8.5),
+    return SizedBox.expand(
       child: CustomPaint(
         painter: _ChainTimeLineArrowPainter(showArrow: showArrow, color: Theme.of(context).colorScheme.onSurface),
       ),

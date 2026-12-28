@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hiddify/utils/utils.dart';
+import 'package:material_ui/material_ui.dart';
 
 abstract class Constants {
   static const appName = "DgadenVPN";
@@ -8,11 +8,21 @@ abstract class Constants {
   /// The update checker looks at Hiddify's releases; off until DgadenVPN has its own.
   static const updateCheckEnabled = false;
   static const githubUrl = "https://github.com/dgaden22-ui/hiddify-app";
-  static const licenseUrl = "https://github.com/hiddify/hiddify-next?tab=License-1-ov-file#readme";
+  static const licenseUrl = "https://github.com/hiddify/hiddify-app/blob/main/LICENSE.md";
   static const githubReleasesApiUrl = "https://api.github.com/repos/dgaden22-ui/hiddify-app/releases";
   static const githubLatestReleaseUrl = "https://github.com/dgaden22-ui/hiddify-app/releases/tag/draft";
-  static const appCastUrl = "https://raw.githubusercontent.com/hiddify/hiddify-next/main/appcast.xml";
   static const telegramChannelUrl = "https://t.me/hiddify";
+  static const telegramChannelHandle = "@hiddify";
+
+  /// Opens the channel in the Telegram app; [telegramChannelUrl] when the app is not there.
+  static const telegramChannelAppUrl = "tg://resolve?domain=hiddify";
+  static const bugReportEmail = "bug@hiddify.com";
+
+  /// The bot that turns a report into an issue; the app starts it with the device's details
+  /// (telegram_report_link.dart).
+  static const bugReportTelegramBot = "hiddify_issues_bot";
+  static const bugReportTelegramName = "@$bugReportTelegramBot";
+  static const bugReportGithubIssueUrl = "https://github.com/hiddify/hiddify-app/issues/new";
   static const privacyPolicyUrl = "https://hiddify.com/privacy-policy/";
   static const termsAndConditionsUrl = "https://hiddify.com/terms/";
   static const cfWarpPrivacyPolicy = "https://www.cloudflare.com/application/privacypolicy/";
@@ -23,11 +33,12 @@ const kAnimationDuration = Duration(milliseconds: 250);
 
 abstract class AddProfileModalConst {
   static const fixBtnsGap = 16.0;
-  // DgadenVPN: one more button on every platform, "From phone"
-  static const fixBtnsGapCount = 6;
-  static const fixBtnsGapCountDesktop = 5;
-  static const fixBtnsItemCount = 5;
-  static const fixBtnsItemCountDesktop = 4;
+  static const fixBtnsGapCount = 5;
+  static const fixBtnsGapCountTv = 4;
+  static const fixBtnsGapCountDesktop = 6;
+  static const fixBtnsItemCount = 4;
+  static const fixBtnsItemCountTv = 3;
+  static const fixBtnsItemCountDesktop = 5;
   static const navBarGap = 16.0;
   static const navBarBottomGap = 4.0;
   //switch default height
@@ -39,6 +50,16 @@ abstract class AlertDialogConst {
   static const minWidth = 280.0;
   static const maxWidth = 560.0;
   static const boxConstraints = BoxConstraints(minWidth: minWidth, maxWidth: maxWidth);
+}
+
+abstract class QrCodeDialogConst {
+  static const qrBoxSize = 208.0;
+
+  /// The shared proxy's name, carried in its link and QR code, also the dialog's title.
+  static const lanProfileName = 'LAN only';
+
+  /// The shared proxy's name when it falls back to 127.0.0.1.
+  static const localhostProfileName = 'Localhost only';
 }
 
 abstract class BottomSheetConst {
@@ -80,10 +101,12 @@ abstract class ProfileTileConst {
 abstract class IntroConst {
   static const maxwidth = 620;
   static const termsAndConditionsKey = 'terms-and-conditions';
+  static const privacyPolicyKey = 'privacy-policy';
   static const githubKey = 'github';
   static const licenseKey = 'license';
   static const url = <String, String>{
     IntroConst.termsAndConditionsKey: Constants.termsAndConditionsUrl,
+    IntroConst.privacyPolicyKey: Constants.privacyPolicyUrl,
     IntroConst.githubKey: Constants.githubUrl,
     IntroConst.licenseKey: Constants.licenseUrl,
   };
@@ -118,7 +141,12 @@ abstract class KeyboardConst {
   };
   static final horizontalArrows = {LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.arrowRight};
   static final verticalArrows = {LogicalKeyboardKey.arrowUp, LogicalKeyboardKey.arrowDown};
-  static final select = {LogicalKeyboardKey.select, LogicalKeyboardKey.enter, LogicalKeyboardKey.tab};
+  static final select = {LogicalKeyboardKey.select, LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter};
+
+  /// Keys that open a focused link. Never Tab: its key-down moves focus onto the
+  /// link and its key-up then lands there, so a link would open just by being
+  /// reached with Tab.
+  static final activate = {...select, LogicalKeyboardKey.space};
 }
 
 abstract class ChainConst {

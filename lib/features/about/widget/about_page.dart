@@ -1,5 +1,3 @@
-import 'package:fluentui_system_icons/fluentui_system_icons.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gap/gap.dart';
 import 'package:hiddify/core/app_info/app_info_provider.dart';
@@ -8,13 +6,16 @@ import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/model/constants.dart';
 import 'package:hiddify/core/model/failures.dart';
 import 'package:hiddify/core/notification/in_app_notification_controller.dart';
+import 'package:hiddify/core/preferences/general_preferences.dart';
 import 'package:hiddify/core/router/dialog/dialog_notifier.dart';
 import 'package:hiddify/core/widget/adaptive_icon.dart';
+import 'package:hiddify/features/about/widget/build_versions.dart';
 import 'package:hiddify/features/app_update/notifier/app_update_notifier.dart';
 import 'package:hiddify/features/app_update/notifier/app_update_state.dart';
 import 'package:hiddify/gen/assets.gen.dart';
 import 'package:hiddify/utils/utils.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 class AboutPage extends HookConsumerWidget {
   const AboutPage({super.key});
@@ -36,6 +37,8 @@ class AboutPage extends HookConsumerWidget {
           return ref.read(inAppNotificationControllerProvider).showErrorToast(t.presentShortError(error));
         case AppUpdateStateNotAvailable():
           return ref.read(inAppNotificationControllerProvider).showSuccessToast(t.pages.about.notAvailableMsg);
+        default:
+          break;
       }
     });
 
@@ -45,16 +48,30 @@ class AboutPage extends HookConsumerWidget {
           title: Text(t.pages.about.checkForUpdate),
           trailing: switch (appUpdate) {
             AppUpdateStateChecking() => const SizedBox(width: 24, height: 24, child: CircularProgressIndicator()),
-            _ => const Icon(FluentIcons.arrow_sync_24_regular),
+            _ => const Icon(Icons.sync_rounded),
           },
           onTap: () async {
             await ref.read(appUpdateNotifierProvider.notifier).check();
           },
         ),
+      if (appInfo.release.allowCustomUpdateChecker)
+        SwitchListTile.adaptive(
+          title: Text(t.pages.about.betaUpdates),
+          subtitle: Text(t.pages.about.betaUpdatesMsg),
+          value: ref.watch(Preferences.betaUpdates),
+          onChanged: ref.read(Preferences.betaUpdates.notifier).update,
+        ),
+      if (appInfo.release.allowCustomUpdateChecker)
+        SwitchListTile.adaptive(
+          title: Text(t.pages.about.autoCheckUpdates),
+          subtitle: Text(t.pages.about.autoCheckUpdatesMsg),
+          value: ref.watch(Preferences.autoCheckUpdates),
+          onChanged: ref.read(Preferences.autoCheckUpdates.notifier).update,
+        ),
       if (PlatformUtils.isDesktop)
         ListTile(
           title: Text(t.pages.about.openWorkingDir),
-          trailing: const Icon(FluentIcons.open_folder_24_regular),
+          trailing: const Icon(Icons.folder_open_rounded),
           onTap: () async {
             final path = ref.watch(appDirectoriesProvider).requireValue.workingDir.uri;
             await UriUtils.tryLaunch(path);
@@ -98,6 +115,8 @@ class AboutPage extends HookConsumerWidget {
                       Text(t.common.appTitle, style: Theme.of(context).textTheme.titleLarge),
                       const Gap(4),
                       Text("${t.common.version} ${appInfo.presentVersion}"),
+                      const Gap(2),
+                      const BuildVersions(),
                     ],
                   ),
                 ],
@@ -109,29 +128,40 @@ class AboutPage extends HookConsumerWidget {
               ...conditionalTiles,
               if (conditionalTiles.isNotEmpty) const Divider(),
               ListTile(
+                title: Text(t.pages.about.reportProblem),
+                subtitle: Text(t.pages.about.reportProblemMsg),
+                trailing: const Icon(Icons.feedback_outlined),
+                onTap: () async {
+                  await ref.read(dialogNotifierProvider.notifier).showReportProblem();
+                },
+              ),
+              ListTile(
                 title: Text(t.pages.about.sourceCode),
-                trailing: const Icon(FluentIcons.open_24_regular),
+                trailing: const Icon(Icons.open_in_new_rounded),
                 onTap: () async {
                   await UriUtils.tryLaunch(Uri.parse(Constants.githubUrl));
                 },
               ),
               ListTile(
                 title: Text(t.pages.about.telegramChannel),
-                trailing: const Icon(FluentIcons.open_24_regular),
+                trailing: const Icon(Icons.open_in_new_rounded),
                 onTap: () async {
-                  await UriUtils.tryLaunch(Uri.parse(Constants.telegramChannelUrl));
+                  await UriUtils.tryLaunchAppOrWeb(
+                    Uri.parse(Constants.telegramChannelAppUrl),
+                    Uri.parse(Constants.telegramChannelUrl),
+                  );
                 },
               ),
               ListTile(
                 title: Text(t.pages.about.termsAndConditions),
-                trailing: const Icon(FluentIcons.open_24_regular),
+                trailing: const Icon(Icons.open_in_new_rounded),
                 onTap: () async {
                   await UriUtils.tryLaunch(Uri.parse(Constants.termsAndConditionsUrl));
                 },
               ),
               ListTile(
                 title: Text(t.pages.about.privacyPolicy),
-                trailing: const Icon(FluentIcons.open_24_regular),
+                trailing: const Icon(Icons.open_in_new_rounded),
                 onTap: () async {
                   await UriUtils.tryLaunch(Uri.parse(Constants.privacyPolicyUrl));
                 },

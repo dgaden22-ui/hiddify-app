@@ -1,13 +1,12 @@
 import 'dart:async';
 
-import 'package:circle_flags/circle_flags.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/model/region.dart';
 import 'package:hiddify/core/preferences/general_preferences.dart';
+import 'package:hiddify/core/router/dialog/dialog_notifier.dart';
 import 'package:hiddify/core/widget/shimmer_skeleton.dart';
 import 'package:hiddify/features/app_based_routing/data/auto_selection_repository.dart';
 import 'package:hiddify/features/app_based_routing/model/per_app_proxy_mode.dart';
@@ -15,12 +14,15 @@ import 'package:hiddify/features/app_based_routing/model/pkg_flag.dart';
 import 'package:hiddify/features/app_based_routing/overview/app_based_routing_notifier.dart';
 import 'package:hiddify/features/app_based_routing/overview/app_list_notifier.dart';
 import 'package:hiddify/features/app_based_routing/overview/auto_selection_notifier.dart';
+import 'package:hiddify/features/kill_switch/widget/kill_switch_controls.dart';
+import 'package:hiddify/features/proxy/active/ip_widget.dart';
 import 'package:hiddify/features/route_rules/notifier/rules_notifier.dart';
 import 'package:hiddify/features/route_rules/widget/rule_tile.dart';
 import 'package:hiddify/features/settings/data/config_option_repository.dart';
 import 'package:hiddify/singbox/model/singbox_config_enum.dart';
 import 'package:hiddify/utils/utils.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 class RoutingOptionsPage extends HookConsumerWidget {
   const RoutingOptionsPage({super.key, required this.routeRule});
@@ -57,6 +59,11 @@ class RoutingOptionsPage extends HookConsumerWidget {
                 PopupMenuItem(onTap: notifier.exportJsonToClipboard, child: Text(options.export.clipboard)),
                 PopupMenuItem(onTap: notifier.saveRulesAsJsonFile, child: Text(options.export.file)),
                 const PopupMenuDivider(),
+                // the app's own files on GitHub (free profiles, app lists, updates) come through it when
+                // neither GitHub nor jsDelivr answers; rule sets never use it. A rare setting: it lives
+                // in this menu, not on the page
+                PopupMenuItem(onTap: () => _editGithubProxy(ref), child: Text(t.pages.settings.routing.githubProxy)),
+                const PopupMenuDivider(),
                 PopupMenuItem(onTap: notifier.resetRules, child: Text(options.reset)),
               ];
             },
@@ -76,7 +83,9 @@ class RoutingOptionsPage extends HookConsumerWidget {
             const _PinnedOptions(),
           ],
         ),
-        onReorder: ref.read(rulesNotifierProvider.notifier).reorder,
+        // after the last rule, as it takes what no rule matched (#2979)
+        footer: const _DefaultOutboundOption(),
+        onReorderItem: ref.read(rulesNotifierProvider.notifier).reorder,
         itemBuilder: (context, index) => RuleTile(key: Key('$index'), index: index, rule: rules[index]),
         itemCount: rules.length,
       ),
@@ -87,6 +96,22 @@ class RoutingOptionsPage extends HookConsumerWidget {
       ),
     );
   }
+}
+
+Future<void> _editGithubProxy(WidgetRef ref) async {
+  final t = ref.read(translationsProvider).requireValue;
+  final preferences = ref.read(ConfigOptions.githubProxy.notifier);
+  final input = await ref
+      .read(dialogNotifierProvider.notifier)
+      .showSettingInput(
+        title: t.pages.settings.routing.githubProxy,
+        initialValue: ref.read(ConfigOptions.githubProxy),
+        validator: isGithubProxy,
+        onReset: preferences.reset,
+        mapTo: (input) => input.trim(),
+        possibleValues: preferences.possibleValues,
+      );
+  if (input != null) await preferences.update(input);
 }
 
 /// The region decides the region rule and auto selection, so it stays in sight; the flag shows which one.
@@ -170,9 +195,8 @@ class _RegionFlag extends StatelessWidget {
         child: Icon(Icons.public_rounded, size: size * 2 / 3, color: colorScheme.onSurfaceVariant),
       );
     }
-    return CircleFlag(
-      // the lion and sun, as for the IP's country
-      region == Region.ir ? 'ir-shir' : region.name,
+    return countryFlag(
+      region.name,
       size: size,
       shape: RoundedRectangleBorder(borderRadius: borderRadius),
     );
@@ -282,7 +306,7 @@ class _AppListRow extends ConsumerWidget {
     final t = ref.watch(translationsProvider).requireValue;
     final theme = Theme.of(context);
     final appBasedRouting = t.pages.settings.routing.appBasedRouting;
-    final flags = ref.watch(AppListProvider(mode)).valueOrNull;
+    final flags = ref.watch(appListProvider(mode)).value;
     // the text sits close to the logos and is smaller than a list title; the row is 48 dp, like auto selection
     ListTile row({required Widget leading, required Widget title}) => ListTile(
       minTileHeight: 48,
@@ -418,6 +442,11 @@ class _AutoSelection extends ConsumerWidget {
         text: autoSelection.loadFailed,
         color: theme.colorScheme.error,
       ),
+      AutoSelectionResult.unreachable => _AutoSelectionIssue(
+        icon: Icons.error_outline_rounded,
+        text: t.errors.githubUnreachable,
+        color: theme.colorScheme.error,
+      ),
       _ when isOn && lastUpdate != null => Text(
         // in hours, since the day a clock change falls in has 23 or 25 of them
         autoSelection.updated(
@@ -491,6 +520,25 @@ class _AutoSelectionIssue extends StatelessWidget {
 }
 
 /// Options for every rule, so they head the rules and can't be moved.
+/// The kill switch page's push switch, here too, as it is a routing choice (hiddify-app #3011).
+class _ApplePushOption extends ConsumerWidget {
+  const _ApplePushOption();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final k = ref.watch(translationsProvider).requireValue.pages.killSwitch;
+    final killSwitch = ref.watch(ConfigOptions.killSwitch);
+    final applePush = ref.watch(ConfigOptions.killSwitchApplePush);
+    return SwitchListTile.adaptive(
+      title: Text(k.applePush),
+      subtitle: Text(killSwitch ? k.applePushSubtitle : '${k.applePushSubtitle} ${k.applePushTurnsOn}'),
+      value: killSwitch && applePush,
+      // the container's: the page may be gone by the time the user answers the kill switch warning
+      onChanged: (value) => setKillSwitchApplePush(ProviderScope.containerOf(context, listen: false).read, value),
+    );
+  }
+}
+
 class _PinnedOptions extends ConsumerWidget {
   const _PinnedOptions();
 
@@ -502,29 +550,113 @@ class _PinnedOptions extends ConsumerWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _MenuOption(
-          title: routing.balancerStrategy.title,
-          selected: ref.watch(ConfigOptions.balancerStrategy),
-          choices: BalancerStrategy.values,
-          present: (value) => value.present(t),
-          onSelected: ref.read(ConfigOptions.balancerStrategy.notifier).update,
-          describe: (value) => value.describe(t),
+        // the goal and the test interval are on their own page (#2522)
+        ListTile(
+          title: Text(t.pages.settings.autoSelect.title),
+          subtitle: Text(ref.watch(ConfigOptions.defaultProxy).present(t)),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => context.goNamed('autoSelect'),
         ),
         divider,
         SwitchListTile.adaptive(
           title: Text(routing.resolveDestination),
+          subtitle: Text(routing.resolveDestinationHint),
           value: ref.watch(ConfigOptions.resolveDestination),
           onChanged: ref.read(ConfigOptions.resolveDestination.notifier).update,
         ),
         divider,
         _MenuOption(
           title: routing.ipv6Route,
+          helpTitle: routing.ipv6RouteHelpTitle,
+          help: routing.ipv6RouteHelp,
           selected: ref.watch(ConfigOptions.ipv6Mode),
           choices: IPv6Mode.values,
           present: (value) => value.present(t),
           onSelected: ref.read(ConfigOptions.ipv6Mode.notifier).update,
+          describe: (value) => value.describe(t),
+          // turning IPv6 on is the one choice that can break sites: say why first
+          confirm: (context, value) async {
+            if (value == IPv6Mode.ipv4Only || ref.read(ConfigOptions.ipv6Mode) != IPv6Mode.ipv4Only) return true;
+            final turnOn = await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text(routing.ipv6RouteTurnOnTitle),
+                content: SingleChildScrollView(child: Text(routing.ipv6RouteHelp)),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+                  ),
+                  FilledButton(onPressed: () => Navigator.of(context).pop(true), child: Text(routing.ipv6RouteTurnOn)),
+                ],
+              ),
+            );
+            return turnOn ?? false;
+          },
         ),
+        divider,
+        SwitchListTile.adaptive(
+          title: Text(routing.networkBonding),
+          subtitle: Text(routing.networkBondingHint),
+          value: ref.watch(ConfigOptions.networkBonding),
+          onChanged: ref.read(ConfigOptions.networkBonding.notifier).update,
+        ),
+        divider,
+        SwitchListTile.adaptive(
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: Text(routing.blockQuic)),
+              _HelpButton(title: routing.blockQuic, help: routing.blockQuicHelp),
+            ],
+          ),
+          subtitle: Text(routing.blockQuicHint),
+          value: ref.watch(ConfigOptions.blockQuic),
+          onChanged: ref.read(ConfigOptions.blockQuic.notifier).update,
+        ),
+        if (PlatformUtils.isIOS) ...[divider, const _ApplePushOption()],
+        if (PlatformUtils.isAndroid) ...[
+          divider,
+          _MenuOption(
+            title: routing.unownedTun,
+            helpTitle: routing.unownedTun,
+            help: routing.unownedTunHelp,
+            selected: ref.watch(ConfigOptions.unownedTun),
+            choices: UnownedTun.values,
+            present: (value) => value.present(t),
+            onSelected: ref.read(ConfigOptions.unownedTun.notifier).update,
+            describe: (value) => value.describe(t),
+          ),
+        ],
         const Divider(height: 3, thickness: 3),
+      ],
+    );
+  }
+}
+
+/// Where the traffic no rule matches goes: the proxy, or direct so only the rules' traffic uses it.
+class _DefaultOutboundOption extends ConsumerWidget {
+  const _DefaultOutboundOption();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = ref.watch(translationsProvider).requireValue;
+    final routing = t.pages.settings.routing;
+    final selected = ref.watch(ConfigOptions.defaultOutbound);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Divider(height: 3, thickness: 3),
+        _MenuOption(
+          title: routing.defaultOutbound,
+          helpTitle: routing.defaultOutbound,
+          help: routing.defaultOutboundHelp,
+          selected: selected,
+          subtitle: selected.describe(t),
+          choices: DefaultOutbound.values,
+          present: (value) => value.present(t),
+          onSelected: ref.read(ConfigOptions.defaultOutbound.notifier).update,
+        ),
       ],
     );
   }
@@ -539,9 +671,23 @@ class _MenuOption<T> extends HookWidget {
     required this.present,
     required this.onSelected,
     this.describe,
+    this.subtitle,
+    this.helpTitle,
+    this.help,
+    this.confirm,
   });
 
   final String title;
+
+  /// One short line under the title, shown whenever the picked choice's description is not.
+  final String? subtitle;
+
+  /// The longer story, behind a small info button next to the title.
+  final String? helpTitle;
+  final String? help;
+
+  /// Asked before a pick is applied; false leaves the setting as it was.
+  final Future<bool> Function(BuildContext context, T value)? confirm;
   final T selected;
   final List<T> choices;
   final String Function(T value) present;
@@ -561,8 +707,39 @@ class _MenuOption<T> extends HookWidget {
       return hide.cancel;
     }, [picked.value, selected]);
     return ListTile(
-      title: Text(title),
-      subtitle: describe != null && picked.value ? Text(describe!(selected)) : null,
+      title: help == null
+          ? Text(title)
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title),
+                IconButton(
+                  icon: Icon(Icons.info_outline_rounded, size: 18, color: color),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  tooltip: helpTitle,
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      title: helpTitle != null ? Text(helpTitle!) : null,
+                      content: SingleChildScrollView(child: Text(help!)),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: Text(MaterialLocalizations.of(context).okButtonLabel),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+      subtitle: describe != null && picked.value
+          ? Text(describe!(selected))
+          : subtitle != null
+          ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: color))
+          : null,
       // the row takes the tap, so all of it ripples
       onTap: () => menu.currentState?.showButtonMenu(),
       trailing: IgnorePointer(
@@ -570,7 +747,9 @@ class _MenuOption<T> extends HookWidget {
         child: PopupMenuButton<T>(
           key: menu,
           position: PopupMenuPosition.under,
-          onSelected: (value) {
+          onSelected: (value) async {
+            if (confirm != null && !await confirm!(context, value)) return;
+            if (!context.mounted) return;
             picked.value = true;
             onSelected(value);
           },
@@ -593,6 +772,38 @@ class _MenuOption<T> extends HookWidget {
               Icon(Icons.arrow_drop_down_rounded, color: color),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A small info button next to a title, with the longer story in a dialog.
+class _HelpButton extends StatelessWidget {
+  const _HelpButton({required this.title, required this.help});
+
+  final String title;
+  final String help;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(Icons.info_outline_rounded, size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant),
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+      tooltip: title,
+      onPressed: () => showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(child: Text(help)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(MaterialLocalizations.of(context).okButtonLabel),
+            ),
+          ],
         ),
       ),
     );

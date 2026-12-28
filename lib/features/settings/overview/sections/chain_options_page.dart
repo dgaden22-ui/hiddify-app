@@ -1,6 +1,4 @@
-import 'package:flutter/material.dart';
 import 'package:hiddify/core/localization/translations.dart';
-import 'package:hiddify/core/model/optional_range.dart';
 import 'package:hiddify/features/chain/model/chain_enum.dart';
 import 'package:hiddify/features/chain/notifier/chain_profile_notifier.dart';
 import 'package:hiddify/features/chain/overview/chain_timeline.dart';
@@ -9,9 +7,11 @@ import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
 import 'package:hiddify/features/profile/overview/profiles_notifier.dart';
 import 'package:hiddify/features/settings/data/config_option_repository.dart';
 import 'package:hiddify/features/settings/widget/preference_tile.dart';
+import 'package:hiddify/features/settings/widget/psiphon_keep_server_tile.dart';
+import 'package:hiddify/features/settings/widget/warp_hop_options.dart';
 import 'package:hiddify/singbox/model/singbox_config_enum.dart';
-import 'package:hiddify/utils/utils.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 class ChainOptionsPage extends HookConsumerWidget {
   const ChainOptionsPage({super.key});
@@ -21,6 +21,10 @@ class ChainOptionsPage extends HookConsumerWidget {
     final t = ref.watch(translationsProvider).requireValue;
     final theme = Theme.of(context);
     final profiles = ref.watch(profilesNotifierProvider).value ?? [];
+    final chainStatus = ref.watch(ConfigOptions.chainStatus);
+    final psiphonHop =
+        (chainStatus.isExtraSecurity() && ref.watch(ConfigOptions.extraSecurityMode) == ChainMode.psiphon) ||
+        (chainStatus.isUnblocker() && ref.watch(ConfigOptions.unblockerMode) == ChainMode.psiphon);
     return Scaffold(
       appBar: AppBar(title: Text(t.pages.settings.chain.title)),
       body: ListView(
@@ -43,23 +47,24 @@ class ChainOptionsPage extends HookConsumerWidget {
                           await ref.read(ConfigOptions.extraSecurityPsiphonRegion.notifier).update(val);
                         },
                       ),
-                      ValuePreferenceWidget(
-                        value: ref.watch(ConfigOptions.extraSecurityPsiphonConduitPairingId),
-                        preferences: ref.watch(ConfigOptions.extraSecurityPsiphonConduitPairingId.notifier),
-                        title: t.pages.settings.chain.profile.conduitPairingId,
-                        icon: Icons.link_rounded,
-                        presentValue: (value) => value.isEmpty ? t.common.notSet : value,
+                      ChoicePreferenceWidget(
+                        selected: ref.watch(ConfigOptions.extraSecurityPsiphonProtocolMode),
+                        preferences: ref.watch(ConfigOptions.extraSecurityPsiphonProtocolMode.notifier),
+                        choices: PsiphonProtocolMode.behindDetour,
+                        title: t.pages.settings.chain.psiphon.protocolMode,
+                        icon: Icons.alt_route_rounded,
+                        presentChoice: (value) => value.present(t),
                       ),
-                    ],
-                    ChainMode.warp => [
                       ValuePreferenceWidget(
-                        value: ref.watch(ConfigOptions.extraSecurityWarpLicenseKey),
-                        preferences: ref.watch(ConfigOptions.extraSecurityWarpLicenseKey.notifier),
-                        title: t.pages.settings.chain.warp.licenseKey,
-                        icon: Icons.key_rounded,
-                        presentValue: (value) => value.isEmpty ? t.common.notSet : value,
+                        value: ref.watch(ConfigOptions.extraSecurityPsiphonOslRootUrl),
+                        preferences: ref.watch(ConfigOptions.extraSecurityPsiphonOslRootUrl.notifier),
+                        title: t.pages.settings.chain.psiphon.oslRootUrl,
+                        icon: Icons.dns_rounded,
+                        presentValue: (value) => value.isEmpty ? t.common.auto : value,
                       ),
+                      const PsiphonKeepServerTile(),
                     ],
+                    ChainMode.warp => [WarpHopOptions(ConfigOptions.extraSecurityWarp)],
                     ChainMode.profile => [
                       ChoicePreferenceWidget(
                         selected: ref.watch(chainProfileNotifierProvider(ChainType.extraSecurity)).value,
@@ -91,6 +96,9 @@ class ChainOptionsPage extends HookConsumerWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              // for a Psiphon of the profile: shown here while no chain hop is Psiphon, which
+              // shows it in its own options
+              if (!psiphonHop) const PsiphonKeepServerTile(),
             ],
           ),
           ChainTimeline(
@@ -110,71 +118,40 @@ class ChainOptionsPage extends HookConsumerWidget {
                           await ref.read(ConfigOptions.unblockerPsiphonRegion.notifier).update(val);
                         },
                       ),
-                      ValuePreferenceWidget(
-                        value: ref.watch(ConfigOptions.unblockerPsiphonConduitPairingId),
-                        preferences: ref.watch(ConfigOptions.unblockerPsiphonConduitPairingId.notifier),
-                        title: t.pages.settings.chain.profile.conduitPairingId,
-                        icon: Icons.link_rounded,
-                        presentValue: (value) => value.isEmpty ? t.common.notSet : value,
+                      ChoicePreferenceWidget(
+                        selected: ref.watch(ConfigOptions.unblockerPsiphonProtocolMode),
+                        preferences: ref.watch(ConfigOptions.unblockerPsiphonProtocolMode.notifier),
+                        choices: PsiphonProtocolMode.values,
+                        title: t.pages.settings.chain.psiphon.protocolMode,
+                        icon: Icons.alt_route_rounded,
+                        presentChoice: (value) => value.present(t),
                       ),
+                      // the core pairs with a personal Conduit in the in-proxy mode only
+                      if (ref.watch(ConfigOptions.unblockerPsiphonProtocolMode) == PsiphonProtocolMode.inproxy)
+                        ValuePreferenceWidget(
+                          value: ref.watch(ConfigOptions.unblockerPsiphonConduitPairingId),
+                          preferences: ref.watch(ConfigOptions.unblockerPsiphonConduitPairingId.notifier),
+                          title: t.pages.settings.chain.profile.conduitPairingId,
+                          icon: Icons.link_rounded,
+                          presentValue: (value) => value.isEmpty ? t.common.notSet : value,
+                        ),
+                      ValuePreferenceWidget(
+                        value: ref.watch(ConfigOptions.unblockerPsiphonOslRootUrl),
+                        preferences: ref.watch(ConfigOptions.unblockerPsiphonOslRootUrl.notifier),
+                        title: t.pages.settings.chain.psiphon.oslRootUrl,
+                        icon: Icons.dns_rounded,
+                        presentValue: (value) => value.isEmpty ? t.common.auto : value,
+                      ),
+                      SwitchListTile.adaptive(
+                        title: Text(t.pages.settings.chain.psiphon.beastMode),
+                        subtitle: Text(t.pages.settings.chain.psiphon.beastModeMsg),
+                        secondary: const Icon(Icons.bolt_rounded),
+                        value: ref.watch(ConfigOptions.unblockerPsiphonBeastMode),
+                        onChanged: ref.read(ConfigOptions.unblockerPsiphonBeastMode.notifier).update,
+                      ),
+                      const PsiphonKeepServerTile(),
                     ],
-                    ChainMode.warp => [
-                      ValuePreferenceWidget(
-                        value: ref.watch(ConfigOptions.unblockerWarpLicenseKey),
-                        preferences: ref.watch(ConfigOptions.unblockerWarpLicenseKey.notifier),
-                        title: t.pages.settings.chain.warp.licenseKey,
-                        icon: Icons.key_rounded,
-                        presentValue: (value) => value.isEmpty ? t.common.notSet : value,
-                      ),
-                      ValuePreferenceWidget(
-                        value: ref.watch(ConfigOptions.unblockerWarpCleanIp),
-                        preferences: ref.watch(ConfigOptions.unblockerWarpCleanIp.notifier),
-                        title: t.pages.settings.chain.warp.cleanIp,
-                        icon: Icons.auto_awesome_rounded,
-                      ),
-                      ValuePreferenceWidget(
-                        value: ref.watch(ConfigOptions.unblockerWarpPort),
-                        preferences: ref.watch(ConfigOptions.unblockerWarpPort.notifier),
-                        title: t.pages.settings.chain.warp.port,
-                        icon: Icons.device_hub_rounded,
-                        inputToValue: int.tryParse,
-                        validateInput: isPort,
-                        digitsOnly: true,
-                      ),
-                      ValuePreferenceWidget(
-                        value: ref.watch(ConfigOptions.unblockerWarpNoise),
-                        preferences: ref.watch(ConfigOptions.unblockerWarpNoise.notifier),
-                        title: t.pages.settings.chain.warp.noise.count,
-                        icon: Icons.web_stories_rounded,
-                        inputToValue: (input) => OptionalRange.tryParse(input, allowEmpty: true),
-                        presentValue: (value) => value.present(t),
-                        formatInputValue: (value) => value.format(),
-                      ),
-                      ValuePreferenceWidget(
-                        value: ref.watch(ConfigOptions.unblockerWarpNoiseMode),
-                        preferences: ref.watch(ConfigOptions.unblockerWarpNoiseMode.notifier),
-                        title: t.pages.settings.chain.warp.noise.mode,
-                        icon: Icons.mode_standby_rounded,
-                      ),
-                      ValuePreferenceWidget(
-                        value: ref.watch(ConfigOptions.unblockerWarpNoiseSize),
-                        preferences: ref.watch(ConfigOptions.unblockerWarpNoiseSize.notifier),
-                        title: t.pages.settings.chain.warp.noise.size,
-                        icon: Icons.settings_ethernet_rounded,
-                        inputToValue: (input) => OptionalRange.tryParse(input, allowEmpty: true),
-                        presentValue: (value) => value.present(t),
-                        formatInputValue: (value) => value.format(),
-                      ),
-                      ValuePreferenceWidget(
-                        value: ref.watch(ConfigOptions.unblockerWarpNoiseDelay),
-                        preferences: ref.watch(ConfigOptions.unblockerWarpNoiseDelay.notifier),
-                        title: t.pages.settings.chain.warp.noise.delay,
-                        icon: Icons.schedule_rounded,
-                        inputToValue: (input) => OptionalRange.tryParse(input, allowEmpty: true),
-                        presentValue: (value) => value.present(t),
-                        formatInputValue: (value) => value.format(),
-                      ),
-                    ],
+                    ChainMode.warp => [WarpHopOptions(ConfigOptions.unblockerWarp)],
                     ChainMode.profile => [
                       ChoicePreferenceWidget(
                         selected: ref.watch(chainProfileNotifierProvider(ChainType.unblocker)).value,

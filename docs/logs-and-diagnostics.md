@@ -1,0 +1,82 @@
+# Logs and diagnostics
+
+The app has its own log (Dart `package:logging`) and receives the core's log over gRPC. Both go to
+an in-memory ring that the logs page shows. Crashes of the app and of the core are kept as files and
+offered as a report on the next start; a report is a diagnostics zip built by the core.
+
+## Files
+
+| File | What it holds |
+|---|---|
+| `lib/core/logger/logger_setup.dart` | the sinks: console, ring, file, Sentry |
+| `lib/core/logger/ring/log_ring.dart` | `LogRing`, the in-memory buffer (`log-buffer-size`, 1000 lines by default) |
+| `lib/core/logger/sinks/file_sink*.dart` | `<workingDir>/app.log` |
+| `lib/core/logger/core_logger.dart` | the loggers the core's lines are written to |
+| `lib/core/logger/crash/app_crash_store*.dart` | the app's own crashes, one file each in `<workingDir>/app_crashes/` |
+| `lib/utils/custom_loggers.dart` | the `AppLogger`, `InfraLogger`, `PresLogger`, `CoreLogger` mixins (`loggy`) |
+| `lib/hiddifycore/hiddify_core_service.dart` | `startListeningLogs`: the core's `LogListener` stream |
+| `lib/features/log/overview/` | the logs page and `LogsOverviewNotifier` |
+| `lib/features/log/data/log_path_resolver.dart` | `LogPathResolver`: where each log file is |
+| `lib/features/log/data/lan_file_server.dart` | serves one log file to the local network, for a TV |
+| `lib/features/crash_report/notifier/crash_report_notifier.dart` | `CrashReportNotifier.checkOnStart`: offers a report after a crash |
+| `lib/features/crash_report/notifier/trace_session_notifier.dart` | a 10-minute trace session from "Report a problem" |
+| `lib/features/crash_report/data/` | the diagnostics zip (`diagnostics_exporter.dart`), sending it (`diagnostics_sender.dart`, Sentry; `telegram_report_link.dart`) |
+
+## The app's log
+
+- Sinks: the console (DevTools, INFO and up by default); the ring, which the logs page reads;
+  `app.log` keeps SEVERE and up only, and never passes 1 MiB: it is cut to its newest 256 KiB; Sentry when analytics is on.
+- A class logs through a mixin: `class X with AppLogger { … loggy.warning(…) }`.
+- Uncaught errors are logged and written to `app_crashes/` (`recordAppCrash`).
+- Android writes its own there too (`AppCrashRecorder.kt`): uncaught Kotlin exceptions, and how earlier
+  runs ended (native crash, ANR, other exits). The exit reasons are read on a thread of their own at
+  process start, never on the main thread (a tombstone or ANR trace can take seconds, and a cold start
+  of the VPN service has a startForeground deadline); `checkOnStart` waits for them
+  (`app_crashes_recorded` on `com.hiddify.app/platform`) before it lists the files.
+
+## The core's log
+
+- `startListeningLogs(key, client)` subscribes to `LogListener` at the current log level and
+  writes each line to the core logger at the matching level.
+- The background listener is skipped when it would repeat the front one (the same channel, or
+  Android, where both cores share the process).
+- The level is fixed when the stream is opened. The listeners are opened again on setup, start,
+  managed reload and client changes.
+- The core also writes `data/box.log` in the working directory: each run its own, with the last three
+  runs before it zipped next to it (`box-<UTC time>.zip`), all together under 10 MB. The core sets it
+  (`setLog` in hiddify-core `v2/config/builder.go`), sing-box rotates
+  (`hiddify-sing-box/docs/hiddify/features/log-rotation.en.md`). Its crashes are archived as
+  `crash_reports/<time>/go.log`.
+
+## Reports
+
+1. `CrashReportNotifier.checkOnStart` merges the app's crashes with the core's
+   (`ListCrashReports`) and offers each one once.
+   A run that ended without a stop, and that Android says the device ended (memory, a cleaner,
+   battery saving, cleared from recent apps), is no crash: the dialog says the device closed the
+   app (`closedByDevice` in `crash_excerpt.dart`).
+2. The report is built by the core's `ExportDiagnostics` (crash reports, logs, the sanitized config;
+   the sensitive part encrypted, see [diagnostics-encryption.md](diagnostics-encryption.md)) plus
+   the app's own part (`app_diagnostics.dart`).
+   Of each core log, the earlier runs' among them, it holds the last 2 MB (of a crash log the first),
+   and the core keeps the whole zip under 10 MB by taking less of each file when it must.
+3. It is sent to Sentry, or shared by the user.
+
+A trace session sets the level to trace for 10 minutes. The core is also given `log-level-until` and
+`log-level-after`, so it goes back by itself even when the app is closed.
+
+## Rules
+
+- Never log keys, passwords, full configs or profile links at INFO or above: logs are shared.
+- A new preference that holds a secret or names a network, server or app of the user goes in
+  `_hiddenPreference` (`app_diagnostics.dart`): the settings are in the unencrypted part of a report.
+- Two more layers catch what that list misses: a setting whose value holds a secret (JSON with a field
+  for one, a private key, 32 bytes or more in base64) is hidden whatever its name, and the scrubbing of
+  every text file hides secrets also in JSON kept as a JSON string (`\"private-key\":\"…\"`). The
+  scrubbing exists twice, in the core (`h_report_sanitize.go`) and in the app (`report_scrub.dart`):
+  change both, and their tests.
+- A failure the user sees is logged at warning or error with its cause, so a report explains it.
+- The system a report names (the log header, `metadata.json`, the GitHub issue form, the Telegram
+  link) comes from `currentOsVersion` in `lib/utils/os_version.dart`, never from
+  `Platform.operatingSystemVersion` directly: Windows 11 still calls itself "Windows 10" there, and
+  only its build (22000 and up) tells.

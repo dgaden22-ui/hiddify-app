@@ -1,109 +1,169 @@
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:gap/gap.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/model/constants.dart';
 import 'package:hiddify/core/notification/in_app_notification_controller.dart';
 import 'package:hiddify/core/router/dialog/dialog_notifier.dart';
+import 'package:hiddify/features/profile/add/phone_import/phone_import_panel.dart';
+import 'package:hiddify/features/profile/add/profile_files.dart';
 import 'package:hiddify/features/profile/add/widgets/widgets.dart';
 import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
-import 'package:hiddify/features/profile/receive/phone_transfer.dart';
+import 'package:hiddify/features/qr_image/notifier/qr_image_notifier.dart';
 import 'package:hiddify/utils/utils.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// The file types a profile can be imported from.
+const profileFileExtensions = ['txt', 'json', 'yaml', 'yml', 'conf', 'ovpn', 'zip'];
+
+/// Images whose QR codes are read as profiles.
+const qrImageExtensions = ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'webp'];
+
+/// Opens the file picker for profile files and QR images; the user may pick several at once.
+/// Empty when cancelled.
+///
+/// On Android and iOS file_picker turns each extension into a system file type (a MIME type,
+/// a UTI) and drops the ones the system has none for, such as conf and ovpn, which grays out
+/// WireGuard and OpenVPN files. There the picker shows all files; the import reads the
+/// content, not the name.
+Future<List<PlatformFile>> pickProfileFiles({TargetPlatform? platform}) {
+  final filterByExtension = switch (platform ?? defaultTargetPlatform) {
+    TargetPlatform.android || TargetPlatform.iOS => false,
+    _ => true,
+  };
+  return FilePicker.pickFiles(
+    type: filterByExtension ? FileType.custom : FileType.any,
+    allowedExtensions: filterByExtension ? [...profileFileExtensions, ...qrImageExtensions] : null,
+  );
+}
+
+/// What the clipboard holds: a link or a config, or on desktop the image of a QR code.
+Future<void> addFromClipboard(WidgetRef ref) async {
+  final add = ref.read(addProfileNotifierProvider.notifier);
+  final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+  if (text.trim().isNotEmpty || !PlatformUtils.isDesktop) return add.addClipboard(text);
+  final codes = await ref.read(qrImageNotifierProvider.notifier).clipboard();
+  if (codes == null) {
+    final t = ref.read(translationsProvider).requireValue;
+    return ref.read(inAppNotificationControllerProvider).showInfoToast(t.pages.profiles.addFrom.clipboardEmpty);
+  }
+  for (final code in codes) {
+    await add.addClipboard(code);
+  }
+}
+
+/// The desktop's paste shortcut, as the tooltip names it.
+String get pasteShortcut => PlatformUtils.isMacOS ? '⌘V' : 'Ctrl+V';
 
 class FixBtns extends ConsumerWidget {
-  const FixBtns({super.key, required this.height});
+  const FixBtns({super.key, required this.height, this.canScan = true});
   final double height;
+
+  /// False on a device with no camera to scan a QR code with, such as a TV.
+  final bool canScan;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = ref.watch(translationsProvider).requireValue;
 
     final isDesktop = PlatformUtils.isDesktop;
-    return Row(
-      children: [
-        const Gap(AddProfileModalConst.fixBtnsGap),
-        FixBtn(
-          key: const ValueKey('add_from_clipboard_button'),
-          height: height,
-          title: t.common.clipboard,
-          icon: Icons.content_paste,
-          onTap: () async {
-            final cr = await Clipboard.getData(Clipboard.kTextPlain).then((value) => value?.text ?? '');
-            ref.read(addProfileNotifierProvider.notifier).addClipboard(cr);
-          },
-        ),
-        const Gap(AddProfileModalConst.fixBtnsGap),
-        FixBtn(
-          key: const ValueKey('add_from_file_button'),
-          height: height,
-          title: t.common.file,
-          icon: Icons.insert_drive_file,
-          onTap: () async {
-            final result = await FilePicker.platform.pickFiles(
-              type: FileType.custom,
-              allowedExtensions: ['txt', 'json', 'yaml', 'yml', 'conf', 'ovpn', 'zip'],
-            );
-            if (result == null) return;
-            final picked = result.files.single;
-            var bytes = picked.bytes;
-            if (bytes == null) {
-              final path = picked.path;
-              if (path == null) return;
-              final file = File(path);
-              if (!await file.exists()) return;
-              bytes = await file.readAsBytes();
-            }
-            final notifier = ref.read(addProfileNotifierProvider.notifier);
-            if (picked.extension?.toLowerCase() == 'zip') {
-              notifier.addArchive(bytes, name: picked.name.replaceFirst(RegExp(r'\.zip$', caseSensitive: false), ''));
-            } else {
-              notifier.addClipboard(decodeTextBytes(bytes));
-            }
-          },
-        ),
-        if (!isDesktop) ...[
+    // the buttons grow together when one needs more than its square
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           const Gap(AddProfileModalConst.fixBtnsGap),
           FixBtn(
-            key: const ValueKey('add_by_qr_code_button'),
+            key: const ValueKey('add_from_clipboard_button'),
             height: height,
-            title: t.common.scanQr,
-            icon: Icons.qr_code_scanner,
+            title: t.common.clipboard,
+            icon: Icons.content_paste,
+            tooltip: isDesktop ? t.pages.profiles.addFrom.clipboardTip(shortcut: pasteShortcut) : null,
+            onTap: () => addFromClipboard(ref),
+          ),
+          const Gap(AddProfileModalConst.fixBtnsGap),
+          FixBtn(
+            key: const ValueKey('add_from_file_button'),
+            height: height,
+            title: t.common.file,
+            icon: Icons.insert_drive_file,
+            tooltip: isDesktop ? t.pages.profiles.addFrom.fileTip : null,
             onTap: () async {
-              final cr = await ref.read(dialogNotifierProvider.notifier).showQrScanner();
-              if (cr == null) return;
-              // a TV's "receive" code, scanned here by mistake: say where it belongs
-              if (isTvReceiveCode(cr)) {
-                ref.read(inAppNotificationControllerProvider).showInfoToast(t.pages.profiles.share.tvCodeHint);
-                return;
+              final picked = await pickProfileFiles();
+              if (picked.isEmpty) return;
+              final notifier = ref.read(addProfileNotifierProvider.notifier);
+              final qrImage = ref.read(qrImageNotifierProvider.notifier);
+              // every code of a QR image is added as a text file, in one addFiles with the other
+              // files: the sheet closes on the first success, so a separate add would leave the rest
+              final files = <ProfileFile>[];
+              for (final file in picked) {
+                final bytes = await file.readAsBytes();
+                if (qrImageExtensions.contains(file.extension?.toLowerCase())) {
+                  for (final code in await qrImage.image(bytes)) {
+                    files.add((name: file.name, bytes: utf8.encode(code)));
+                  }
+                } else {
+                  files.add((name: file.name, bytes: bytes));
+                }
               }
-              ref.read(addProfileNotifierProvider.notifier).addClipboard(cr);
+              await notifier.addFiles(files);
             },
           ),
+          if (canScan) ...[
+            const Gap(AddProfileModalConst.fixBtnsGap),
+            FixBtn(
+              key: const ValueKey('add_by_qr_code_button'),
+              height: height,
+              // a desktop has no camera: it reads a code on its screen
+              title: isDesktop ? t.pages.profiles.qrImage.button : t.common.qrCode,
+              icon: Icons.qr_code_scanner,
+              tooltip: isDesktop ? t.pages.profiles.addFrom.screenTip : null,
+              onTap: () async {
+                final add = ref.read(addProfileNotifierProvider.notifier);
+                if (isDesktop) {
+                  for (final code in await ref.read(qrImageNotifierProvider.notifier).screen()) {
+                    await add.addClipboard(code);
+                  }
+                  return;
+                }
+                final cr = await ref.read(dialogNotifierProvider.notifier).showQrScanner();
+                if (cr == null) return;
+                add.addClipboard(cr);
+              },
+            ),
+          ],
+          if (isDesktop) ...[
+            const Gap(AddProfileModalConst.fixBtnsGap),
+            FixBtn(
+              key: const ValueKey('add_from_other_device_button'),
+              height: height,
+              title: t.pages.profiles.fromDevice.button,
+              icon: Icons.devices_rounded,
+              onTap: () async {
+                // the computer listens on the local network only while this dialog is open
+                final text = await showDialog<String>(context: context, builder: (_) => const ReceiveLinkDialog());
+                if (text == null || !context.mounted) return;
+                await ref.read(addProfileNotifierProvider.notifier).addClipboard(text);
+              },
+            ),
+          ],
+          const Gap(AddProfileModalConst.fixBtnsGap),
+          FixBtn(
+            key: const ValueKey('add_manually_button'),
+            height: height,
+            title: t.common.manually,
+            icon: Icons.add,
+            onTap: () {
+              ref.read(addProfilePageNotifierProvider.notifier).goManual();
+            },
+          ),
+          const Gap(AddProfileModalConst.fixBtnsGap),
         ],
-        const Gap(AddProfileModalConst.fixBtnsGap),
-        FixBtn(
-          key: const ValueKey('add_from_phone_button'),
-          height: height,
-          title: t.pages.profiles.receive.button,
-          icon: Icons.phonelink_ring,
-          onTap: () => ref.read(dialogNotifierProvider.notifier).showReceiveFromPhone(),
-        ),
-        const Gap(AddProfileModalConst.fixBtnsGap),
-        FixBtn(
-          key: const ValueKey('add_manually_button'),
-          height: height,
-          title: t.common.manually,
-          icon: Icons.add,
-          onTap: () {
-            ref.read(addProfilePageNotifierProvider.notifier).goManual();
-          },
-        ),
-        const Gap(AddProfileModalConst.fixBtnsGap),
-      ],
+      ),
     );
   }
 }

@@ -5,9 +5,9 @@ import 'package:hiddify/features/profile/data/profile_data_source.dart';
 import 'package:hiddify/features/profile/data/profile_parser.dart';
 import 'package:hiddify/features/profile/data/profile_path_resolver.dart';
 import 'package:hiddify/features/profile/data/profile_repository.dart';
+import 'package:hiddify/features/profile/data/subscription_identity.dart';
 import 'package:hiddify/features/settings/data/config_option_data_providers.dart';
 import 'package:hiddify/hiddifycore/hiddify_core_service_provider.dart';
-import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'profile_data_providers.g.dart';
@@ -20,6 +20,7 @@ Future<ProfileRepository> profileRepository(Ref ref) async {
     singbox: ref.watch(hiddifyCoreServiceProvider),
     configOptionRepository: ref.watch(configOptionRepositoryProvider),
     profileParser: ref.watch(profileParserProvider),
+    hwid: () => ref.read(SubscriptionPreferences.hwid),
   );
   await repo.init().getOrElse((l) => throw l).run();
   return repo;
@@ -37,5 +38,16 @@ ProfilePathResolver profilePathResolver(Ref ref) {
 
 @Riverpod(keepAlive: true)
 ProfileParser profileParser(Ref ref) {
-  return ProfileParser(ref: ref, httpClient: ref.watch(httpClientProvider));
+  final core = ref.watch(hiddifyCoreServiceProvider);
+  return ProfileParser(
+    userAgent: ref.watch(httpClientProvider).userAgent,
+    coreFetch: (url, identity, {required cancel}) => core.fetchUrl(
+      url,
+      userAgent: identity.userAgent,
+      headers: identity.headersFor(url),
+      timeout: const Duration(seconds: 30),
+      cancel: cancel,
+    ),
+    identity: () async => ref.read(subscriptionIdentityProvider),
+  );
 }
