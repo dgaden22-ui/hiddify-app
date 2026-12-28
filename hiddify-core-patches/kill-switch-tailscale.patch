@@ -1,0 +1,258 @@
+diff --git a/v2/hcore/adminbgservice/kill_switch.go b/v2/hcore/adminbgservice/kill_switch.go
+index 1853e19..2190cea 100644
+--- a/v2/hcore/adminbgservice/kill_switch.go
++++ b/v2/hcore/adminbgservice/kill_switch.go
+@@ -119,6 +119,7 @@ func killSwitchOptions(allowLAN bool) killswitch.Options {
+ 		TunAddresses: config.TunAddresses,
+ 		TunInterface: config.KillSwitchTunName,
+ 		Marks:        config.KillSwitchMarks,
++		Tailscale:    killswitch.TailscaleService(),
+ 	}
+ }
+ 
+@@ -161,6 +162,7 @@ func (g *killSwitchGuard) inPlaceLocked(options killswitch.Options) bool {
+ 
+ func sameOptions(a, b killswitch.Options) bool {
+ 	return a.AllowLAN == b.AllowLAN && a.TunInterface == b.TunInterface && a.Executable == b.Executable &&
++		a.Tailscale == b.Tailscale &&
+ 		slices.Equal(a.TunAddresses, b.TunAddresses) && slices.Equal(a.Marks, b.Marks)
+ }
+ 
+diff --git a/v2/killswitch/killswitch.go b/v2/killswitch/killswitch.go
+index 0e019fc..fdc32eb 100644
+--- a/v2/killswitch/killswitch.go
++++ b/v2/killswitch/killswitch.go
+@@ -42,6 +42,9 @@ type Options struct {
+ 	// Executable is the program whose connections pass, the core's (Windows): empty for this
+ 	// process's own.
+ 	Executable string `json:"executable,omitempty"`
++	// Tailscale is the path of Tailscale's service, when it is installed (Windows). With AllowLAN its
++	// network counts as a local one: the tailnet's addresses and the service's own connections pass.
++	Tailscale string `json:"tailscale,omitempty"`
+ }
+ 
+ // State is the state file: what the rule was last set with, and what must follow.
+diff --git a/v2/killswitch/plan.go b/v2/killswitch/plan.go
+index 405f4e0..861a85d 100644
+--- a/v2/killswitch/plan.go
++++ b/v2/killswitch/plan.go
+@@ -28,6 +28,9 @@ var lanPrefixes = []netip.Prefix{
+ 	netip.MustParsePrefix("ff00::/8"),
+ }
+ 
++// tailnetPrefixes are Tailscale's own addresses. Its IPv6 range is inside fc00::/7 of lanPrefixes.
++var tailnetPrefixes = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")}
++
+ // neighbourDiscoveryTypes are the ICMPv6 types of router and neighbour discovery and redirects,
+ // without which IPv6 does not work on the link at all, the core's connections included.
+ var neighbourDiscoveryTypes = []uint8{133, 134, 135, 136, 137}
+@@ -41,7 +44,9 @@ type pass struct {
+ 	// tunnel is what goes through the TUN: by its addresses or its name (see Options).
+ 	tunnel bool
+ 	// core is the core's own sockets: its program (Windows), its marks (Linux), root (macOS).
+-	core       bool
++	core bool
++	// program is another program whose connections pass, by its path (Windows).
++	program    string
+ 	protocol   uint8
+ 	localPort  uint16
+ 	remotePort uint16
+@@ -64,6 +69,12 @@ func passes(options Options) []pass {
+ 			pass{name: "local network", family: 4, remote: prefixesOf(lanPrefixes, 4)},
+ 			pass{name: "local network", family: 6, remote: prefixesOf(lanPrefixes, 6)},
+ 		)
++		if options.Tailscale != "" {
++			list = append(list,
++				pass{name: "tailnet", family: 4, remote: tailnetPrefixes},
++				pass{name: "tailscale", program: options.Tailscale},
++			)
++		}
+ 	}
+ 	return list
+ }
+diff --git a/v2/killswitch/tailscale_other.go b/v2/killswitch/tailscale_other.go
+new file mode 100644
+index 0000000..af808d4
+--- /dev/null
++++ b/v2/killswitch/tailscale_other.go
+@@ -0,0 +1,6 @@
++//go:build !windows
++
++package killswitch
++
++// TailscaleService is empty here: only the rule on Windows lets Tailscale out.
++func TailscaleService() string { return "" }
+diff --git a/v2/killswitch/tailscale_test.go b/v2/killswitch/tailscale_test.go
+new file mode 100644
+index 0000000..1f24931
+--- /dev/null
++++ b/v2/killswitch/tailscale_test.go
+@@ -0,0 +1,44 @@
++package killswitch
++
++import (
++	"net/netip"
++	"testing"
++)
++
++func TestWfpTailscale(t *testing.T) {
++	const service = `C:\Program Files\Tailscale\tailscaled.exe`
++	count := func(options Options) (tailnet, program int) {
++		filters, err := wfpFilters(options)
++		if err != nil {
++			t.Fatal(err)
++		}
++		for _, filter := range filters {
++			switch filter.name {
++			case "tailnet":
++				tailnet++
++				if len(filter.remote) != 1 || filter.remote[0] != netip.MustParsePrefix("100.64.0.0/10") || !filter.permit {
++					t.Fatalf("the tailnet passes by %s", filter)
++				}
++			case "tailscale":
++				program++
++				if filter.program != service || filter.app || !filter.permit {
++					t.Fatalf("the service passes by %s", filter)
++				}
++			default:
++				if filter.program != "" {
++					t.Fatalf("a program on %s", filter)
++				}
++			}
++		}
++		return
++	}
++	if tailnet, program := count(Options{AllowLAN: true, Tailscale: service}); tailnet != 2 || program != 4 {
++		t.Fatalf("%d tailnet and %d service filters, want 2 and 4", tailnet, program)
++	}
++	// not installed, or the local network not allowed: nothing more than before
++	for _, options := range []Options{{AllowLAN: true}, {Tailscale: service}} {
++		if tailnet, program := count(options); tailnet != 0 || program != 0 {
++			t.Fatalf("%+v passes Tailscale", options)
++		}
++	}
++}
+diff --git a/v2/killswitch/tailscale_windows.go b/v2/killswitch/tailscale_windows.go
+new file mode 100644
+index 0000000..1c3ce6e
+--- /dev/null
++++ b/v2/killswitch/tailscale_windows.go
+@@ -0,0 +1,22 @@
++package killswitch
++
++import (
++	"os"
++	"path/filepath"
++
++	"golang.org/x/sys/windows"
++)
++
++// TailscaleService is the path of Tailscale's service, empty when it is not installed. Only the
++// machine-wide folder counts, where a program needs an administrator to be put.
++func TailscaleService() string {
++	folder, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
++	if err != nil {
++		return ""
++	}
++	path := filepath.Join(folder, "Tailscale", "tailscaled.exe")
++	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
++		return ""
++	}
++	return path
++}
+diff --git a/v2/killswitch/wfp.go b/v2/killswitch/wfp.go
+index 3417f4e..931bfc0 100644
+--- a/v2/killswitch/wfp.go
++++ b/v2/killswitch/wfp.go
+@@ -55,6 +55,7 @@ type wfpFilter struct {
+ 	permit     bool
+ 	loopback   bool
+ 	app        bool
++	program    string
+ 	protocol   uint8
+ 	localPort  uint16
+ 	remotePort uint16
+@@ -90,6 +91,8 @@ func wfpFilters(options Options) ([]wfpFilter, error) {
+ 				}
+ 			case item.core:
+ 				filter.app = true
++			case item.program != "":
++				filter.program = item.program
+ 			default:
+ 				filter.protocol = item.protocol
+ 				filter.localPort = item.localPort
+@@ -116,6 +119,9 @@ func (f wfpFilter) String() string {
+ 	if f.app {
+ 		text += " app"
+ 	}
++	if f.program != "" {
++		text += " program=" + f.program
++	}
+ 	if f.protocol != 0 {
+ 		text += fmt.Sprintf(" protocol=%d", f.protocol)
+ 	}
+diff --git a/v2/killswitch/wfp_windows.go b/v2/killswitch/wfp_windows.go
+index a7ee576..79305bc 100644
+--- a/v2/killswitch/wfp_windows.go
++++ b/v2/killswitch/wfp_windows.go
+@@ -105,9 +105,17 @@ func (wfpBackend) engage(options Options, _ *State) error {
+ 		return fmt.Errorf("the application ID of %s: %w", executable, err)
+ 	}
+ 	defer fwpCall(procFwpmFreeMemory0, uintptr(unsafe.Pointer(&appID)))
+-	appIDs := []*fwpByteBlob{appID}
+-	if lower := lowercaseAppID(appID); lower != nil {
+-		appIDs = append(appIDs, lower)
++	appIDs := bothCases(appID)
++	programIDs := map[string][]*fwpByteBlob{}
++	for _, filter := range filters {
++		if filter.program == "" || programIDs[filter.program] != nil {
++			continue
++		}
++		// a program that is gone has nothing to pass, and must not keep the block from being set
++		if programID, err := appIDOf(filter.program); err == nil {
++			defer fwpCall(procFwpmFreeMemory0, uintptr(unsafe.Pointer(&programID)))
++			programIDs[filter.program] = bothCases(programID)
++		}
+ 	}
+ 	engine, err := openEngine()
+ 	if err != nil {
+@@ -123,7 +131,14 @@ func (wfpBackend) engage(options Options, _ *State) error {
+ 			return err
+ 		}
+ 		for index, filter := range filters {
+-			if err := addFilter(engine, index, filter, appIDs); err != nil {
++			ids := appIDs
++			if filter.program != "" {
++				// without its program condition the filter would let everything out
++				if ids = programIDs[filter.program]; len(ids) == 0 {
++					continue
++				}
++			}
++			if err := addFilter(engine, index, filter, ids); err != nil {
+ 				return fmt.Errorf("add the filter %s: %w", filter, err)
+ 			}
+ 		}
+@@ -275,7 +290,7 @@ func addFilter(engine uintptr, index int, filter wfpFilter, appIDs []*fwpByteBlo
+ 	if filter.loopback {
+ 		condition(conditionFlags, fwpMatchFlagsAllSet, fwpUint32, fwpConditionFlagIsLoopback)
+ 	}
+-	if filter.app {
++	if filter.app || filter.program != "" {
+ 		for _, appID := range appIDs {
+ 			condition(conditionAppID, fwpMatchEqual, fwpByteBlobTyp, uintptr(unsafe.Pointer(appID)))
+ 		}
+@@ -344,6 +359,14 @@ func appIDOf(path string) (*fwpByteBlob, error) {
+ 	return appID, nil
+ }
+ 
++// bothCases is appID and, where it differs, its lowercase form.
++func bothCases(appID *fwpByteBlob) []*fwpByteBlob {
++	if lower := lowercaseAppID(appID); lower != nil {
++		return []*fwpByteBlob{appID, lower}
++	}
++	return []*fwpByteBlob{appID}
++}
++
+ // lowercaseAppID is a copy of appID lowercased with the system's own case table, or nil when that
+ // changes nothing. WFP can keep capitals (Cyrillic ones were seen) in FwpmGetAppIdFromFileName but
+ // lowercase them in ALE_APP_ID at connect time, and the condition compares the blobs byte for

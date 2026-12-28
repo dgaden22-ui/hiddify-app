@@ -37,8 +37,55 @@ jobs:
           path: generated-code.tar.gz
           retention-days: 1
 
-  windows:
+  # Hiddify's core with hiddify-core-patches on top: its Windows kill switch lets Tailscale out as it
+  # does the local network. Only Windows needs it: Android's kill switch is the system's own.
+  windows-core:
     needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: app
+      - name: Read the core version
+        run: |
+          . <(grep '^core.version=' app/dependencies.properties | sed 's/core.version/CORE_VERSION/')
+          echo "CORE_VERSION=$CORE_VERSION" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          repository: hiddify/hiddify-core
+          ref: v${{ env.CORE_VERSION }}
+          path: core
+          fetch-depth: 0
+          submodules: recursive
+      - name: Apply the patches
+        working-directory: core
+        run: git apply --verbose ../app/hiddify-core-patches/*.patch
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: Install MinGW
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64
+      - name: Test the kill switch
+        working-directory: core
+        run: go test ./v2/killswitch/
+      - name: Build
+        working-directory: core
+        run: |
+          (cd hiddify-sing-box && go run ./cmd/internal/read_tag --ci --nightly)
+          export CODE_VERSION="-X github.com/hiddify/hiddify-core/v2/hcommon/constants.Version=v$CORE_VERSION -X github.com/sagernet/sing-box/constant.Version=$(sed -n 's/^version=//p' "$GITHUB_ENV" | tail -1)"
+          make windows-amd64
+          cd bin && tar -czvf ../windows-core.tar.gz hiddify-core.dll libcronet.dll HiddifyCore.exe HiddifyAdmin.exe HiddifyCoreEngine.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-core
+          path: core/windows-core.tar.gz
+          retention-days: 1
+          compression-level: 0
+
+  windows:
+    needs: [test, windows-core]
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -47,6 +94,18 @@ jobs:
         with:
           platform: windows
           generated-code: true
+      # over the released core that `make windows-prepare` downloaded
+      - name: Download the patched core
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-core
+          path: .windows-core
+      - name: Unpack the patched core
+        shell: bash
+        run: |
+          tar -xzf .windows-core/windows-core.tar.gz -C hiddify-core/bin
+          rm -rf .windows-core
+          ls -l hiddify-core/bin
       - name: Build the Release tree
         run: make windows-validate
       - name: Build the portable zip
