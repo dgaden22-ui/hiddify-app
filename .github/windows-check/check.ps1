@@ -17,6 +17,15 @@ function Shot([string] $name) {
   # in the log too, for a reader who cannot download artifacts
   Write-Host "SHOT $name $([Convert]::ToBase64String([IO.File]::ReadAllBytes($file)))"
 }
+Add-Type -Namespace Win -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);'
+# at the place on the 1024 x 768 screen of the runner, where the window always opens the same
+function Click([int] $x, [int] $y) {
+  [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($x, $y)
+  Start-Sleep -Milliseconds 300
+  [Win.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 80
+  [Win.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+}
 function Check([string] $what, $got, $want) {
   $ok = "$got" -eq "$want"
   Write-Host ("{0} {1}: got '{2}', want '{3}'" -f ($ok ? 'PASS' : 'FAIL'), $what, $got, $want)
@@ -65,7 +74,7 @@ try {
   Start-Process "$dir\DgadenVPN.exe" 'hiddify://import/http://127.0.0.1:21003/profile.json#Test'
   Start-Sleep 8
   Shot '3-link'
-  [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+  Click 762 416 # OK
   Start-Sleep 8
   Shot '4-profile'
   App profiles | Out-Null
