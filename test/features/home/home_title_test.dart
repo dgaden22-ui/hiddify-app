@@ -36,7 +36,7 @@ void main() {
         ),
       ),
     );
-    final title = find.textContaining('Hiddify', findRichText: true);
+    final title = find.textContaining('DgadenVPN', findRichText: true);
     final first = tester.getTopLeft(title);
 
     expect(bundle.held, isTrue);

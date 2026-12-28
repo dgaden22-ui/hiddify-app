@@ -9,10 +9,10 @@ import 'package:hiddify/features/app_update/data/app_update_repository.dart';
 import 'package:hiddify/features/app_update/model/app_update_failure.dart';
 import 'package:hiddify/features/app_update/model/remote_version_entity.dart';
 import 'package:hiddify/features/app_update/notifier/app_update_notifier.dart';
+import 'package:hiddify/features/app_update/notifier/app_update_state.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-// #2674: the daily check at start can be turned off in About; a check from About still runs.
 void main() {
   late _Releases releases;
 
@@ -28,11 +28,12 @@ void main() {
     return container;
   }
 
-  test('offers a newer release once a day by default', () async {
+  // DgadenVPN: Hiddify's releases are not updates of this app (Constants.updateCheckEnabled)
+  test('never offers a Hiddify release', () async {
     final container = await containerWith({});
     final release = await container.read(appUpdateNotifierProvider.notifier).checkOnStart();
-    expect(release?.version, '9.0.0');
-    expect(releases.asked, 1);
+    expect(release, isNull);
+    expect(releases.asked, 0);
   });
 
   test('does not look at all when the user turned it off', () async {
@@ -42,10 +43,11 @@ void main() {
     expect(releases.asked, 0);
   });
 
-  test('a check from About still runs when it is off', () async {
+  test('a check from About does not ask Hiddify either', () async {
     final container = await containerWith({'flutter.auto_check_updates': false});
-    await container.read(appUpdateNotifierProvider.notifier).check();
-    expect(releases.asked, 1);
+    final state = await container.read(appUpdateNotifierProvider.notifier).check();
+    expect(state, const AppUpdateState.disabled());
+    expect(releases.asked, 0);
   });
 }
 

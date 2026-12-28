@@ -68,7 +68,8 @@ void main() {
         badge: DesktopBadgeStatus.none,
         mode: ServiceMode.tun.presentShort(t),
       );
-      expect(tooltip, isNot(contains(t.pages.settings.inbound.shortServiceModes.tun)));
+      // in brackets: the app's own name, DgadenVPN, holds the word
+      expect(tooltip, isNot(contains('(${t.pages.settings.inbound.shortServiceModes.tun})')));
     });
   });
 }

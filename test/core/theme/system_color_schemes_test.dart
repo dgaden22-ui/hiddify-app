@@ -46,9 +46,8 @@ void main() {
     expect(await readSystemColorSchemes(), isNull);
   });
 
-  // bootstrap waits for the provider before runApp: the app's first build must then read the system's
-  // colors at once, not the default blue that DynamicColorBuilder gave until the platform answered (#2862)
-  test('once awaited, the first build already has the system colors', () async {
+  // DgadenVPN: the brand colors win over the system (wallpaper) palette
+  test('the theme keeps the brand color whatever the system colors are', () async {
     answer((call) => call.method == DynamicColorPlugin.methodName ? _palette : null);
     final container = ProviderContainer();
     addTearDown(container.dispose);
@@ -58,9 +57,7 @@ void main() {
 
     final systemColors = container.read(systemColorSchemesProvider).value;
     final theme = AppTheme(AppThemeMode.light, 'Roboto').lightTheme(systemColors?.light);
-    final palette = CorePalette.fromList(_palette);
-    expect(theme.colorScheme.primary, palette.toColorScheme().primary);
-    final blue = AppTheme(AppThemeMode.light, 'Roboto').lightTheme(null).colorScheme.primary;
-    expect(theme.colorScheme.primary, isNot(blue));
+    expect(systemColors, isNotNull);
+    expect(theme.colorScheme.primary, BrandColors.primary);
   });
 }
