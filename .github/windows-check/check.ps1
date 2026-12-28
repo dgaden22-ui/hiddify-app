@@ -12,7 +12,10 @@ function Shot([string] $name) {
   $bmp = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-  $bmp.Save((Join-Path $out "$name.png")); $g.Dispose(); $bmp.Dispose()
+  $file = Join-Path $out "$name.jpg"
+  $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose()
+  # in the log too, for a reader who cannot download artifacts
+  Write-Host "SHOT $name $([Convert]::ToBase64String([IO.File]::ReadAllBytes($file)))"
 }
 function Check([string] $what, $got, $want) {
   $ok = "$got" -eq "$want"
@@ -74,3 +77,5 @@ try {
 }
 Get-Content "$out\core-err.log", "$out\core.log" -Tail 25
 if ($failed.Count) { throw "failed: $($failed -join '; ')" }
+# curl of the direct program fails on purpose, and its exit code would be the step's
+exit 0
